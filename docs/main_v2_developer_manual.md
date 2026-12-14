@@ -30,7 +30,7 @@ PYTHONPATH=. DRY_RUN=true .venv/bin/python tests/test_alert_state_backend.py
 PYTHONPATH=. DRY_RUN=true .venv/bin/python tests/test_comic_pipeline.py
 ```
 
-`pilot_test.py`와 `full_test.py`는 같은 파일 상태를 만질 수 있으므로 별도 순차 실행한다. CI의 `pilot_test`는 main push/PR에서 `main.py test --round all` 후 위 4개 pytest 파일을 실행한다. 다른 자체 테스트 스크립트는 표준 pytest fixture가 아닌 인자를 사용하므로 직접 실행해야 한다. 루트 `etf_engine.py`, `json_builder.py`는 Markdown 내용의 역사적 파일이며 전체 `compileall .`의 실패 원인이다. 패키지 디렉터리 대상 컴파일은 통과했다.
+`pilot_test.py`와 `full_test.py`는 같은 파일 상태를 만질 수 있으므로 별도 순차 실행한다. CI의 `pilot_test`는 main push/PR에서 `main.py test --round all` 후 위 4개 pytest 파일을 실행한다. 다른 자체 테스트 스크립트는 표준 pytest fixture가 아닌 인자를 사용하므로 직접 실행해야 한다. 루트 `etf_engine.py`, `json_builder.py`는 Markdown 문서를 `.py`로 저장해 두었던 역사적 파일로, `compileall .`과 std_check C-PY-01의 실패 원인이었다. 2026-12-14 `docs/legacy/etf_engine_v1.5.0.md`·`docs/legacy/json_builder_v1.15.0.md`로 옮겼다(내용 무변경, import·워크플로 참조 0건).
 
 ## 3. 데이터 변경 규칙
 
