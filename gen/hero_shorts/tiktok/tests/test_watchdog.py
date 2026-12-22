@@ -187,3 +187,66 @@ def test_format_report_includes_signals_and_coverage():
 def test_exit_codes_mapping():
     assert wd.EXIT_CODES[wd.OK] == 0 and wd.EXIT_CODES[wd.FRESH] == 0
     assert wd.EXIT_CODES[wd.MISSED] == 3 and wd.EXIT_CODES[wd.UNKNOWN] == 4
+    assert wd.EXIT_CODES[wd.DISABLED] == 0
+
+
+# ------------------------------------------------------------------ 비활성 워크플로우 오탐 가드 (2026-11-09 비활성 → 12-22 missed)
+def test_signal_actions_reads_workflow_state_and_uses_workflow_runs():
+    calls = []
+
+    def opener(url, token):
+        calls.append(url)
+        if "/actions/workflows?" in url:
+            return {"workflows": [{"id": 363040359, "name": wd.HERO_WORKFLOW_NAME,
+                                   "state": "disabled_manually"}]}
+        if "/actions/workflows/363040359/runs" in url:
+            return {"workflow_runs": []}
+        raise AssertionError(f"unexpected url: {url}")
+
+    s = wd.signal_actions(kst(2026, 12, 22, 18, 33), repo="o/r", token="t", opener=opener)
+    assert s["available"] is True
+    assert s["workflow_state"] == "disabled_manually" and s["workflow_id"] == 363040359
+    assert s["last_at"] is None and s["runs"] == []
+    assert any("/actions/workflows/363040359/runs" in c for c in calls)
+
+
+def test_signal_actions_falls_back_when_workflow_list_fails():
+    def opener(url, token):
+        if "/actions/workflows?" in url:
+            raise RuntimeError("boom")
+        return {"workflow_runs": [{"name": wd.HERO_WORKFLOW_NAME,
+                                   "created_at": "2026-12-22T01:05:00Z", "conclusion": "success"}]}
+
+    s = wd.signal_actions(kst(2026, 12, 22, 18, 33), repo="o/r", token="t", opener=opener)
+    assert s["available"] is True and s["workflow_state"] is None
+    assert s["last_at"] == "2026-12-22T01:05:00Z"
+
+
+def test_disabled_workflow_is_not_missed():
+    # 2026-12-22 18:33 KST(run 51023396113) 상황: 기대 01:00Z, 워크플로우는 disabled_manually
+    res = wd.decide(kst(2026, 12, 22, 18, 33), expect="actions", signals={
+        "actions": {"name": "actions", "available": True,
+                    "workflow_state": "disabled_manually", "last_at": None, "runs": []}})
+    assert res["verdict"] == wd.DISABLED and res["workflow_state"] == "disabled_manually"
+    assert "비활성" in res["reason"] and "오탐" in res["reason"]
+    assert wd.EXIT_CODES[res["verdict"]] == 0
+
+
+def test_active_workflow_old_run_is_still_missed():
+    res = wd.decide(kst(2026, 12, 22, 18, 33), expect="actions", signals={
+        "actions": {"name": "actions", "available": True, "workflow_state": "active",
+                    "last_at": "2026-12-18T01:05:00Z", "runs": []}})
+    assert res["verdict"] == wd.MISSED and "workflow_state" not in res
+
+
+def test_active_workflow_fresh_run_is_fresh():
+    res = wd.decide(kst(2026, 12, 22, 18, 33), expect="actions", signals={
+        "actions": {"name": "actions", "available": True, "workflow_state": "active",
+                    "last_at": "2026-12-22T01:05:00Z", "runs": []}})
+    assert res["verdict"] == wd.FRESH
+
+
+def test_workflow_state_unknown_keeps_old_missed_behavior():
+    res = wd.decide(kst(2026, 12, 22, 18, 33), expect="actions", signals={
+        "actions": sig("actions", last_at="2026-12-18T01:05:00Z")})
+    assert res["verdict"] == wd.MISSED

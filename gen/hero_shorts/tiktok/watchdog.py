@@ -21,6 +21,7 @@
       ok        기대 시각이 지났지만 아직 유예(grace) 안 — 판단 보류
       fresh     기대 시각 이후 증거가 있음
       missed    기대 시각 + 유예를 넘겼는데 증거가 없음
+      disabled  감시 대상 워크플로우가 비활성(disabled_manually 등) — 기대 발화 대상이 아님(경보 없음, exit 0)
       unknown   판정에 필요한 신호를 하나도 못 읽음 — 정상도 비정상도 주장하지 않는다
 
     **`unavailable` 을 '활동 없음'으로 뭉개면 없는 실패를 만든다.** 그래서 신호가
@@ -33,6 +34,11 @@
     `--expect actions` 는 Actions 워크플로우만 감시한다. 러너3 는 **gsk 스케줄 스킬**
     이므로 Actions API 로는 보이지 않는다 — 스킬 감시는 gsk 가 있는 실행 환경에서
     `--expect skill` 로 돌려야 한다.
+
+    워크플로우가 비활성으로 꺼져 있으면(GitHub Actions `state` != `active`) 크론이
+    발화하지 않는 것이 정상이다. 그래서 Actions API 의 `state` 를 먼저 확인해
+    `disabled_manually` 등은 `missed` 가 아니라 `disabled` 로 판정한다
+    (2026-11-09 hero gen 수동 비활성 → 11-10 이후 화·목 마다 오탐 경보).
 """
 from __future__ import annotations
 
@@ -60,8 +66,8 @@ SKILL_NAME = "hero-shorts-publish-yt-threads"   # 2026-10-18 W10 — 발행 스�
 LEDGER_BLOCK_NAMES = ("tiktok", "youtube", "threads")
 KO_DOW = ("월", "화", "수", "목", "금", "토", "일")
 
-OK, FRESH, MISSED, UNKNOWN = "ok", "fresh", "missed", "unknown"
-EXIT_CODES = {OK: 0, FRESH: 0, MISSED: 3, UNKNOWN: 4}
+OK, FRESH, MISSED, UNKNOWN, DISABLED = "ok", "fresh", "missed", "unknown", "disabled"
+EXIT_CODES = {OK: 0, FRESH: 0, MISSED: 3, UNKNOWN: 4, DISABLED: 0}
 
 DEFAULT_GRACE_ACTIONS = 6.0
 DEFAULT_GRACE_SKILL = 2.0
@@ -113,7 +119,13 @@ def _unavailable(name, reason):
 
 
 def signal_actions(now, repo=None, token=None, limit=40, opener=None):
-    """GitHub Actions 실행 이력 — hero 워크플로우의 최근 실행 시각."""
+    """GitHub Actions 실행 이력 — hero 워크플로우의 최근 실행 시각과 워크플로우 상태.
+
+    먼저 워크플로우 목록에서 감시 대상의 id·state 를 찾는다(state != active 면 decide 가
+    disabled 로 판정). id 를 알면 실행 이력은 그 워크플로우 전용 엔드포인트로 조회해
+    다른 워크플로우의 잦은 실행에 묻히지 않게 한다. 목록 조회가 실패하면 예전처럼
+    전체 실행 목록에서 이름으로 걸러 낸다(workflow_state 없음 → 기존 판정 유지).
+    """
     repo = repo or os.environ.get("GITHUB_REPOSITORY")
     token = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not repo:
@@ -129,10 +141,26 @@ def signal_actions(now, repo=None, token=None, limit=40, opener=None):
         with urllib.request.urlopen(req, timeout=25) as resp:  # noqa: S310
             return json.loads(resp.read().decode("utf-8"))
 
+    workflow = None
     try:
-        payload = _fetch(
-            f"https://api.github.com/repos/{repo}/actions/runs?per_page={int(limit)}"
+        wf_payload = _fetch(
+            f"https://api.github.com/repos/{repo}/actions/workflows?per_page=100"
         )
+        for w in (wf_payload or {}).get("workflows") or []:
+            if w.get("name") == HERO_WORKFLOW_NAME:
+                workflow = w
+                break
+    except Exception as exc:  # noqa: BLE001 — 상태 조회 실패는 실행 이력 판정을 막지 않는다
+        log.warning("워크플로우 상태 조회 실패(기존 판정 유지): %s", exc)
+        workflow = None
+
+    wf_id = (workflow or {}).get("id")
+    wf_state = (workflow or {}).get("state")
+    runs_url = (f"https://api.github.com/repos/{repo}/actions/workflows/{wf_id}/runs?per_page={int(limit)}"
+                if wf_id else
+                f"https://api.github.com/repos/{repo}/actions/runs?per_page={int(limit)}")
+    try:
+        payload = _fetch(runs_url)
     except Exception as exc:  # noqa: BLE001
         return _unavailable("actions", f"Actions API 실패: {exc}")
     runs = []
@@ -142,12 +170,11 @@ def signal_actions(now, repo=None, token=None, limit=40, opener=None):
         runs.append({"created_at": run.get("created_at"), "event": run.get("event"),
                      "conclusion": run.get("conclusion"), "status": run.get("status"),
                      "url": run.get("html_url")})
+    base = {"name": "actions", "available": True, "workflow_state": wf_state, "workflow_id": wf_id}
     if not runs:
-        return {"name": "actions", "available": True, "reason": "hero 워크플로우 실행 이력 없음",
-                "last_at": None, "runs": []}
+        return {**base, "reason": "hero 워크플로우 실행 이력 없음", "last_at": None, "runs": []}
     newest = max((r["created_at"] for r in runs if r.get("created_at")), default=None)
-    return {"name": "actions", "available": True, "reason": None,
-            "last_at": newest, "runs": runs[:5]}
+    return {**base, "reason": None, "last_at": newest, "runs": runs[:5]}
 
 
 def signal_schedule(now, lister=None):
@@ -250,6 +277,16 @@ def decide(now, expect="both", signals=None, grace_hours=None):
     out["due_at"] = _iso(due)
     if due is None:
         out.update({"verdict": UNKNOWN, "reason": f"기대 시각 계산 불가(크론 {cron})"})
+        return out
+
+    # 감시 대상 워크플로우가 비활성(disabled_manually 등)이면 크론이 발화하지 않는 게 정상이다.
+    # 이를 missed 로 판정하면 2026-11-10 이후처럼 화·목 마다 오탐 경보가 난다.
+    actions_sig = signals.get("actions") or {}
+    wf_state = actions_sig.get("workflow_state") if actions_sig.get("available") else None
+    if expect == "actions" and wf_state and wf_state != "active":
+        out.update({"verdict": DISABLED, "workflow_state": wf_state,
+                    "last_activity_at": actions_sig.get("last_at"),
+                    "reason": f"감시 대상 워크플로우가 '{wf_state}' 상태 — 비활성이므로 스케줄 발화 대상이 아니다(오탐 아님)"})
         return out
 
     readable = [n for n in observables if (signals.get(n) or {}).get("available")]
