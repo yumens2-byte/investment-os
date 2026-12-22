@@ -1,0 +1,51 @@
+# X Engage — 승인 후 게시 (예측 투표 + 결과 답글) v0.1.0
+
+작성 2026-12-22 KST · 상태: PR 초안(미병합) · 기본값: 꺼짐
+
+## 1. 목적
+
+X 계정 참여(투표·답글)를 늘리는 매일 루틴. 마스터가 텔레그램에서 [승인]을 누른 건만 X API로 1회 게시한다.
+X는 API 게시물을 자동 게시로 보고 Original Content Rewards 에서 뺄 수 있다(마스터 수용, 2026-12-22).
+
+## 2. 흐름
+
+| 단계 | 시각(KST) | 하는 일 |
+| --- | --- | --- |
+| gen_poll | 월~금 21:07 | 오늘 밤 세션 투표 초안 → 대기열 → 승인 카드 |
+| publish | 07:04~23:54, 10분 간격 | 승인·보류 반영 → 만료 처리 → 승인 건 게시 |
+| gen_result | 화~토 07:37 | 방금 끝난 세션 결과 답글 초안 → 대기열 → 승인 카드 |
+
+- 투표: 선택지 "황소 🐂 (상승)" / "곰 🐻 (하락)". 개장(09:30 ET) 전에 마감, 승인 마감은 개장 10분 전.
+- 결과 답글: 우리 투표 게시물에만 단다. S&P 500 등락률로 판정(|등락| < 0.05% 보합), 나스닥 병기, 연승, 투표 적중률(득표 조회 성공 시).
+- 결과는 yfinance 일봉의 마지막 날짜가 대상 세션과 같을 때만 쓴다(휴장·지연이면 생략).
+
+## 3. 모드
+
+| 모드 | DB | 텔레그램 | X 게시 |
+| --- | --- | --- | --- |
+| dry_run | 없음 | 없음 | 없음 (초안만 로그) |
+| shadow | 대기열 기록 | 승인 카드([SHADOW] 표시) | 없음 — 승인 시 shadow_done |
+| live | 대기열 기록 | 승인 카드 | 승인 건만 1회 |
+
+`X_ENGAGE_ENABLED=true` 가 아니면 아무것도 하지 않는다. live 는 Variables 로만 켠다(수동 실행은 dry_run·shadow만).
+
+## 4. 안전장치
+
+- 승인 없으면 게시 없음. 승인 1회 = 게시 1건: awaiting→approved→posting→posted 조건부 전이.
+- 게시 실패는 재시도하지 않고 failed 로 남긴다(실제로 올라갔을 수 있으므로 사람이 확인).
+- 승인 카드는 마스터 전용 내부 채널(TELEGRAM_PAID_CHANNEL_ID)로만 보내고, 그 채널의 사람 관리자 클릭만 인정한다.
+- getUpdates offset 확정을 하지 않는다(nuna_weekly 와 같은 규칙). hero_shorts runner2 를 다시 켜면 콜백을 소비할 수 있으니 그때 전용 봇으로 분리한다.
+- 게시 시각을 흩뜨리는 무작위 지연 없음. 자동 좋아요·팔로우·인용·타인 글 답글 없음.
+- 게시물은 viral_logs 에 등록하고 protected=true 로 표시해 Auto-Pruning 삭제 대상에서 뺀다.
+
+## 5. 적용 순서 (마스터)
+
+1. `db/x_engage_schema.sql` 을 Supabase SQL Editor 에서 실행.
+2. Variables 등록: `X_ENGAGE_ENABLED=true`, `X_ENGAGE_MODE=shadow`.
+3. Viral Performance Tracker 워크플로 다시 켜기(VIRAL_AUTO_DELETE=monitor) — 성과 수집.
+4. shadow 3일 확인 후 `X_ENGAGE_MODE=live`.
+
+## 6. 미확인
+
+- 투표 득표를 API로 읽을 수 있는지(실패 시 적중률 줄만 빠짐).
+- 투표와 이미지 동시 첨부 가능 여부 — v0.1.0 은 글만 게시.

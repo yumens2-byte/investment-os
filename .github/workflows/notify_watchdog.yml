@@ -47,6 +47,7 @@ name: "🐕‍🦺 Watchdog"
       - "📡 Zernio Posts 정본 조회 (GET 읽기 전용)"
       - "🎬 nuna-weekly-gen"
       - "🎬 nuna-weekly-publish"
+      - "🗳 X Engage (승인 후 게시 — 예측 투표)"
 
     types:
       - completed
