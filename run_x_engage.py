@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from datetime import date, datetime, timezone
 from typing import Any
@@ -46,6 +47,10 @@ from engines.x_engage.config import (
 logger = logging.getLogger("x_engage")
 
 VERSION = "0.1.0"
+
+# 종료코드 78(EX_CONFIG): x_engage_queue 테이블 미적용 — 코드 고장이 아니라 마스터의 SQL 적용 대기.
+# GitHub Actions 에서는 실패·경보 반복을 막기 위해 ::warning 주석·요약만 남기고 0으로 끝낸다(_report_schema_not_ready).
+EXIT_SCHEMA_NOT_READY = 78
 
 
 def _now() -> datetime:
@@ -280,6 +285,32 @@ def publish(now: datetime, mode: str, store, gate, xc) -> dict[str, Any]:
 
 # ── main ─────────────────────────────────────────────────────
 
+def _report_schema_not_ready(exc: Exception) -> int:
+    """SQL 미적용(PGRST205)은 코드 고장이 아니라 설정 대기다.
+
+    GitHub Actions(GITHUB_ACTIONS=true)에서는 10분 간격 publish 크론이 실패·
+    텔레그램 경보를 반복하지 않도록 경고 주석(::warning)과 실행 요약만 남기고 0으로 끝낸다.
+    로컬 CLI 에서는 구분 가능하도록 종료코드 78(EX_CONFIG)을 돌려준다.
+    워크플로 파일은 바꾸지 않는다.
+    """
+    logger.error("[XEngage] 설정 미완료: %s", exc)
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        print(f"::warning title=X Engage 설정 미완료::{exc}")
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            try:
+                with open(summary_path, "a", encoding="utf-8") as fh:
+                    fh.write("## ⚠️ X Engage 설정 미완료 — SQL 미적용\n\n")
+                    fh.write(f"- {exc}\n")
+            except OSError as werr:  # 요약 쓰기 실패로 안내 자체를 잃지 않는다
+                logger.warning("[XEngage] 실행 요약 쓰기 실패: %s", werr)
+        logger.error("[XEngage] 실행 생략(exit 0) — SQL 적용 후 다음 크론부터 정상 동작합니다")
+        return 0
+    logger.error("[XEngage] 실행 중단(exit %s) — db/x_engage_schema.sql 적용 후 다시 실행됩니다",
+                 EXIT_SCHEMA_NOT_READY)
+    return EXIT_SCHEMA_NOT_READY
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # 네트워크 로거가 요청 URL(텔레그램 봇 토큰 포함)을 찍지 않게 한다 (STD-SEC-01)
@@ -299,6 +330,12 @@ def main(argv: list[str] | None = None) -> int:
     from engines.x_engage import market
     from engines.x_engage import queue_store as store
     from engines.x_engage import x_client as xc
+
+    if mode != "dry_run":
+        try:
+            store.ensure_table()
+        except store.SchemaNotReady as exc:
+            return _report_schema_not_ready(exc)
 
     now = _now()
     if args.step == "gen_poll":
