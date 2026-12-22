@@ -49,3 +49,12 @@ X는 API 게시물을 자동 게시로 보고 Original Content Rewards 에서 �
 
 - 투표 득표를 API로 읽을 수 있는지(실패 시 적중률 줄만 빠짐).
 - 투표와 이미지 동시 첨부 가능 여부 — v0.1.0 은 글만 게시.
+
+## 7. 트러블슈팅
+
+### `PGRST205: Could not find the table 'public.x_engage_queue' in the schema cache`
+
+- 원인: `db/x_engage_schema.sql` 이 Supabase 운영 DB에 아직 적용되지 않았다. 코드가 테이블명을 잘못 쓴 것이 아니다 — `engines/x_engage/queue_store.py` 의 `TABLE` 과 SQL 이 모두 `x_engage_queue` 이고, 로그의 힌트 `ia_engagement_events` 는 PostgREST 가 근처의 무관한 테이블을 추천한 것이다.
+- 2026-12-22 21:07 KST run `51053400024` 가 이 오류로 실패했다. Variables 는 `X_ENGAGE_ENABLED=true`, `X_ENGAGE_MODE=live` 였으나 §5 1단계(SQL)는 실행되지 않았고, shadow 확인(§5 4단계)도 건너뛰었다.
+- 조치(마스터): §5 순서대로 ① Supabase(ccomoimhhttaklfadaos) SQL Editor 에서 `db/x_engage_schema.sql` 실행(`NOTIFY pgrst, 'reload schema';` 포함) → ② `X_ENGAGE_MODE` 를 `shadow` 로 두고 승인 카드 확인 → ③ shadow 3일 확인 후 `live`.
+- 코드 가드: 실행 시작 시(모드가 dry_run 이 아니면) `queue_store.ensure_table()` 로 테이블을 먼저 확인한다. 없으면 `SchemaNotReady` → `run_x_engage._report_schema_not_ready()` 가 안내를 로그에 남긴다. GitHub Actions(`GITHUB_ACTIONS=true`) 에서는 `::warning title=X Engage 설정 미완료::…` 경고 주석과 `$GITHUB_STEP_SUMMARY` 를 남기고 종료코드 0으로 끝낸다(10분 간격 publish 크론이 같은 오류로 실패·텔레그램 경보를 반복하지 않게). 로컬 CLI 에서는 종료코드 `78`(EX_CONFIG)을 돌려준다. SQL 적용 후에는 별도 작업 없이 다음 크론부터 정상 동작한다.

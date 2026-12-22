@@ -424,3 +424,151 @@ def test_result_reply_without_target_fails_closed():
 def test_main_exits_when_disabled(monkeypatch):
     monkeypatch.delenv("X_ENGAGE_ENABLED", raising=False)
     assert rx.main(["--step", "publish"]) == 0
+
+
+# ── 스키마 미적용 가드 (PGRST205 — 2026-12-22 run 51053400024) ─────
+
+class _PgrstError(Exception):
+    def __init__(self, code, message):
+        super().__init__(str({"code": code, "message": message, "hint": "Perhaps you meant the table 'public.ia_engagement_events'"}))
+        self.code = code
+        self.message = message
+
+
+def test_missing_table_error_detects_pgrst205_code():
+    from engines.x_engage import queue_store as qs
+    assert qs.is_missing_table_error(_PgrstError("PGRST205", "Could not find the table 'public.x_engage_queue' in the schema cache"))
+    # 코드 속성이 없어도 메시지로 구분한다
+    assert qs.is_missing_table_error(RuntimeError("Could not find the table 'public.x_engage_queue' in the schema cache"))
+    assert not qs.is_missing_table_error(RuntimeError("connection reset by peer"))
+
+
+def test_ensure_table_raises_schema_not_ready_with_migration_hint(monkeypatch):
+    from engines.x_engage import queue_store as qs
+
+    class _Query:
+        def select(self, *_):
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def execute(self):
+            raise _PgrstError("PGRST205", "Could not find the table 'public.x_engage_queue' in the schema cache")
+
+    class _Client:
+        def table(self, name):
+            assert name == "x_engage_queue"
+            return _Query()
+
+    monkeypatch.setattr(qs, "_client", lambda: _Client())
+    with pytest.raises(qs.SchemaNotReady) as ei:
+        qs.ensure_table()
+    assert "db/x_engage_schema.sql" in str(ei.value) and "reload schema" in str(ei.value)
+
+
+def test_ensure_table_passes_when_table_exists(monkeypatch):
+    from engines.x_engage import queue_store as qs
+
+    class _Query:
+        def select(self, *_):
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def execute(self):
+            return type("R", (), {"data": []})()
+
+    class _Client:
+        def table(self, _name):
+            return _Query()
+
+    monkeypatch.setattr(qs, "_client", lambda: _Client())
+    assert qs.ensure_table() is None
+
+
+def test_ensure_table_reraises_other_errors(monkeypatch):
+    from engines.x_engage import queue_store as qs
+
+    class _Query:
+        def select(self, *_):
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def execute(self):
+            raise RuntimeError("connection reset by peer")
+
+    class _Client:
+        def table(self, _name):
+            return _Query()
+
+    monkeypatch.setattr(qs, "_client", lambda: _Client())
+    with pytest.raises(RuntimeError, match="connection reset"):
+        qs.ensure_table()
+
+
+def test_main_exits_78_when_schema_not_ready(monkeypatch):
+    from engines.x_engage import queue_store as qs
+    monkeypatch.setattr(rx, "is_enabled", lambda: True)
+    monkeypatch.setattr(rx, "get_mode", lambda: "shadow")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    def _boom():
+        raise qs.SchemaNotReady(qs.MIGRATION_HINT)
+
+    monkeypatch.setattr(qs, "ensure_table", _boom)
+    assert rx.EXIT_SCHEMA_NOT_READY == 78
+    assert rx.main(["--step", "publish"]) == 78
+
+
+def test_main_actions_schema_not_ready_warns_and_exits_zero(monkeypatch, tmp_path, capsys):
+    """GitHub Actions 에서는 10분 크론 실패·경보 반복 없이 경고 주석·요약만 남기고 성공 종료한다."""
+    from engines.x_engage import queue_store as qs
+    monkeypatch.setattr(rx, "is_enabled", lambda: True)
+    monkeypatch.setattr(rx, "get_mode", lambda: "live")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    def _boom():
+        raise qs.SchemaNotReady(qs.MIGRATION_HINT)
+
+    monkeypatch.setattr(qs, "ensure_table", _boom)
+    assert rx.main(["--step", "publish"]) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=X Engage 설정 미완료::" in out
+    assert "db/x_engage_schema.sql" in out
+    text = summary.read_text(encoding="utf-8")
+    assert "X Engage 설정 미완료" in text and "db/x_engage_schema.sql" in text
+
+
+def test_main_actions_other_schema_error_still_raises(monkeypatch):
+    """PGRST205 가 아닌 오류(장애)는 조용히 삼키지 않는다."""
+    from engines.x_engage import queue_store as qs
+    monkeypatch.setattr(rx, "is_enabled", lambda: True)
+    monkeypatch.setattr(rx, "get_mode", lambda: "shadow")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    def _fail():
+        raise RuntimeError("connection reset by peer")
+
+    monkeypatch.setattr(qs, "ensure_table", _fail)
+    with pytest.raises(RuntimeError, match="connection reset"):
+        rx.main(["--step", "publish"])
+
+
+def test_main_dry_run_does_not_touch_schema(monkeypatch):
+    from engines.x_engage import queue_store as qs
+    monkeypatch.setattr(rx, "is_enabled", lambda: True)
+    monkeypatch.setattr(rx, "get_mode", lambda: "dry_run")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    def _must_not_be_called():
+        raise AssertionError("dry_run 에서는 DB를 건드리면 안 된다")
+
+    monkeypatch.setattr(qs, "ensure_table", _must_not_be_called)
+    assert rx.main(["--step", "publish"]) == 0
