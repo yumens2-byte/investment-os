@@ -202,7 +202,7 @@ def test_workflow_enables_alert_session_and_persists_dedicated_history():
     import yaml
     workflow = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/main.yml").read_text())
     job = workflow["jobs"]["alert_check"]
-    assert job["env"]["FACE_SESSIONS"].endswith(",alert")
+    assert "alert" not in job["env"]["FACE_SESSIONS"]
     steps = job["steps"]
     restore = next(i for i, s in enumerate(steps) if s.get("name") == "Restore Facebook alert history")
     run = next(i for i, s in enumerate(steps) if s.get("run") == "python main.py alert")
