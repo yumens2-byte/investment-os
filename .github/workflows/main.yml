@@ -656,7 +656,7 @@ jobs:
       cancel-in-progress: false
     # T-7 (2026-08-27): job env는 alert 고유 변수만 유지 — 시크릿은 workflow env 단일 사용
     env:
-      FACE_SESSIONS: "${{ vars.FACE_SESSIONS || 'morning,narrative,full' }},alert"
+      FACE_SESSIONS: "${{ vars.FACE_SESSIONS || 'morning,narrative,full' }}"
       ALERT_TZ: America/New_York
       # C-1 (2026-08-27): 13:30 윈도우 누락 보정 — cron 커버 범위 내 (EDT/EST 검증 완료)
       # ※ 이 값은 ET(뉴욕) 기준 시각이며 cron(UTC) / KST와 별개 축이다. 혼동 주의.
