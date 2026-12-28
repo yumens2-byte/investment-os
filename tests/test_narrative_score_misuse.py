@@ -50,7 +50,16 @@ def test_detects_published_error(data):
 
 
 @pytest.mark.parametrize("text", [
-    GOOD, "VIX 14.82, 공포탐욕 15", "VIX가 3% 내렸습니다", "VIX 내부점수 1점", "VIX 위험점수 1/5",
+    "VIX: 1 (Low)", "VIX(1)", "VIX는 1로 낮습니다", "VIX 지수가 현재 1", "VIX 지수 '1'",
+    "공포탐욕: 1 (Extreme Fear)", "공포와 탐욕 지수는 1입니다", "F&G 1",
+])
+def test_detects_variants(text, data):
+    assert _find_score_misuse(text, data)
+
+
+@pytest.mark.parametrize("text", [
+    "VIX 하락과 함께 3대 지수가 상승했습니다", "공포탐욕 지수 하락 속 2개 업종만 올랐습니다",
+    "VIX는 3거래일 연속 하락했습니다", GOOD, "VIX 14.82, 공포탐욕 15", "VIX가 3% 내렸습니다", "VIX 내부점수 1점", "VIX 위험점수 1/5",
     "VIX는 5일 연속 하락했습니다", "VIX 15 아래", "VIX가 1.2포인트 하락", "공포와 탐욕 지수 15",
 ])
 def test_no_false_positive(text, data):
