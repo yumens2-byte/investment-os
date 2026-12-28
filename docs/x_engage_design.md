@@ -37,6 +37,8 @@ X는 API 게시물을 자동 게시로 보고 Original Content Rewards 에서 �
 - getUpdates offset 확정을 하지 않는다(nuna_weekly 와 같은 규칙). hero_shorts runner2 를 다시 켜면 콜백을 소비할 수 있으니 그때 전용 봇으로 분리한다.
 - 게시 시각을 흩뜨리는 무작위 지연 없음. 자동 좋아요·팔로우·인용·타인 글 답글 없음.
 - 게시물은 viral_logs 에 등록하고 protected=true 로 표시해 Auto-Pruning 삭제 대상에서 뺀다.
+- (2026-12-28) 대기열은 서버 전용 키(`SUPABASE_SERVICE_ROLE_KEY`)로만 읽고 쓴다. 공개 키는 RLS·권한 회수로 막는다.
+  `status='approved'` 행이 곧 게시이므로 STD-DB-03(RLS 비활성 + anon 권한)의 예외다.
 
 ## 5. 적용 순서 (마스터)
 
@@ -44,6 +46,19 @@ X는 API 게시물을 자동 게시로 보고 Original Content Rewards 에서 �
 2. Variables 등록: `X_ENGAGE_ENABLED=true`, `X_ENGAGE_MODE=shadow`.
 3. Viral Performance Tracker 워크플로 다시 켜기(VIRAL_AUTO_DELETE=monitor) — 성과 수집.
 4. shadow 3일 확인 후 `X_ENGAGE_MODE=live`.
+
+### 5-1. 2026-12-28 운영 보완 적용 순서 (마스터)
+
+1. 이 보완 PR 머지 (워크플로가 `SUPABASE_SERVICE_ROLE_KEY` 를 쓰게 됨. 시크릿이 비면 실행하지 않음).
+2. Supabase SQL Editor 에서 `db/x_engage_schema.sql` 다시 실행 → 대기열 잠금(공개 키 권한 회수).
+   1과 2 순서가 바뀌어도 게시는 일어나지 않는다(공개 키 실행은 권한 오류로 멈춤).
+3. DB 외부 트리거: `db/x_engage_dispatch.sql` 실행 (기본 `dry_run` = 호출 없이 `private.x_engage_dispatch_log` 에 기록만).
+4. GitHub fine-grained PAT 발급(저장소 investment-os 한정, Actions: Read and write) → Supabase Vault 에
+   이름 `github_x_engage_dispatch_pat` 으로 저장.
+5. 하루 기록 확인 후 `update private.x_engage_dispatch_config set value='live', updated_at=now() where key='mode';`
+
+GitHub cron 은 백업으로 남는다. 같은 단계가 두 번 돌아도 gen_* 는 유일키, publish 는 CAS 선점으로 1회만 게시한다.
+concurrency 는 단계별 그룹이라 publish 틱이 대기 중인 gen_poll·gen_result 를 취소하지 않는다.
 
 ## 6. 미확인
 
