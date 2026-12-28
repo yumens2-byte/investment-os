@@ -20,17 +20,33 @@ Fallback:  Gemini 실패 시 기존 rule-based summary 유지
     - 문단 스타일 3종(prose/bullet/lead) × 줄수 3~6 랜덤
     - build_narrative_posts() 신설 — 스레드 분할 담당
     ※ format_narrative_tweet()은 하위호환용으로 존치(신규 경로 미사용)
+  v2.0.1 (2026-12-28) 내부 점수(1~5)가 실제 지수 값처럼 발행되던 문제 정정.
+    - 2026-12-25 X 해설: "VIX 지수 1, 공포탐욕 지수 1" (실제 VIX 14.82, 코인 F&G 15)
+    - VIX·F&G는 실측값만 프롬프트에 넣고, 나머지는 '내부점수 N/5'로 표기
+    - F&G는 fg_display로 주식(CNN)/코인(alternative.me) 출처 구분
+    - 발행 전 점수 오기 검사: 재생성 1회 후에도 남으면 rule-based 요약으로 대체
 """
 from __future__ import annotations
 
 import logging
 import random
+import re
 
 from config.settings import X_PREMIUM_TWEET_LENGTH
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 logger = logging.getLogger(__name__)
+
+# 0~100 지수를 1~5로 환산한 점수 — 점수를 지수 값으로 오인하지 않도록 별도 표기
+_FG_SCORE_KEYS = frozenset({"fear_greed_score", "cnn_fg_score", "crypto_fg_score"})
+
+# 프롬프트 공통 규칙 — 내부점수와 실제 지수 구분
+_SCORE_RULE = (
+    "내부점수(1~5)는 자체 환산값입니다. 'VIX 지수 1', '공포탐욕 지수 1'처럼 "
+    "지수 값으로 쓰지 마세요. VIX와 공포탐욕은 실측값만 인용하고, "
+    "공포탐욕은 주식/코인 중 어느 지수인지 함께 쓰세요."
+)
 
 # 시그널 한국어 라벨
 _SIGNAL_LABEL = {
@@ -135,7 +151,15 @@ def _build_data_block(data: dict) -> str:
         }
         sk = state_map.get(k, k.replace("_score", "_state"))
         state = signals.get(sk, "")
-        extreme_lines.append(f"  - {label}: {signals[k]} ({state})")
+        if k == "volatility_score":
+            extreme_lines.append(f"  - VIX: 실측 {snapshot.get('vix', '?')} (구간 {state})")
+        elif k in _FG_SCORE_KEYS:
+            continue  # 아래 [공포탐욕 지수] 블록에서 실측값으로 표기
+        else:
+            extreme_lines.append(f"  - {label}: 내부점수 {signals[k]}/5 (상태 {state})")
+
+    from publishers.fg_display import prompt_lines as _fg_prompt_lines
+    fg_lines = _fg_prompt_lines(data) or ["- 수집값 없음 (언급 금지)"]
 
     block = f"""[시장 스냅샷]
   SPY: {snapshot.get('sp500', 0):+.2f}% | VIX: {snapshot.get('vix', 0)} | US10Y: {snapshot.get('us10y', 0)}%
@@ -146,7 +170,10 @@ def _build_data_block(data: dict) -> str:
   Risk Level: {regime_info.get('market_risk_level', '?')}
   근거: {regime_info.get('regime_reason', '?')}
 
-[Market Score (1~5, 높을수록 위험)]
+[공포탐욕 지수 (0~100 실측값)]
+{chr(10).join('  ' + ln for ln in fg_lines)}
+
+[Market Score (내부점수 1~5, 높을수록 위험. 실제 지수 값이 아님)]
   Growth: {ms.get('growth_score', '?')} | Inflation: {ms.get('inflation_score', '?')}
   Liquidity: {ms.get('liquidity_score', '?')} | Risk: {ms.get('risk_score', '?')}
   Stability: {ms.get('financial_stability_score', '?')} | Commodity: {ms.get('commodity_pressure_score', '?')}
@@ -187,7 +214,8 @@ def _build_prompt(data: dict) -> str:
         "다음 미국 금융시장 데이터를 분석하여 한국어 시장 해설을 작성하세요.\n\n"
         + _build_data_block(data)
         + "\n\n위 데이터를 종합하여 한국어 3~5줄 시장 해설을 작성하세요."
-        "\n조건: 투자 권유 금지, 팩트 기반, 레짐 전환 근거 명확히."
+        "\n조건: 투자 권유 금지, 팩트 기반, 레짐 전환 근거 명확히. "
+        + _SCORE_RULE
     )
 
 
@@ -212,6 +240,7 @@ def _build_prompt_v2(data: dict, spec, style: str, line_target: int) -> str:
             f"  - 한국어 {line_target}줄 내외\n"
             f"  - {style_line}\n"
             f"  - 투자 권유 금지, 팩트 기반, 레짐 전환 근거 명확히\n"
+            f"  - {_SCORE_RULE}\n"
             f"  - 해시태그와 제목은 쓰지 마세요. 본문만 출력하세요."
         )
 
@@ -238,6 +267,7 @@ def _build_prompt_v2(data: dict, spec, style: str, line_target: int) -> str:
   - {style_line}
   - 이모지: {spec.emoji_hint}
   - 투자 권유 금지, 팩트 기반, 레짐 전환 근거를 수치와 함께 최소 1개 명시
+  - {_SCORE_RULE}
   - 해시태그와 제목은 쓰지 마세요. 본문만 출력하세요.
   - 톤 라벨, 메타 표현(조건/출력/본문/결론), 마크다운 금지"""
 
@@ -308,18 +338,26 @@ def generate_narrative(data: dict) -> dict:
         logger.info("[Narrative] Gemini 미설정 → fallback")
         return _fallback_narrative(data, variant_meta)
 
-    result = call(
-        prompt=_build_prompt_v2(data, spec, style, line_target),
-        model="flash-lite",
-        system_instruction=_build_system_instruction(spec),
-        max_tokens=_MAX_TOKENS,
-        temperature=temperature,
-        response_json=False,
-        fallback_value=None,
-    )
-
-    if result["success"] and result["text"]:
+    prompt = _build_prompt_v2(data, spec, style, line_target)
+    result: dict = {}
+    for attempt in (1, 2):
+        result = call(
+            prompt=prompt,
+            model="flash-lite",
+            system_instruction=_build_system_instruction(spec),
+            max_tokens=_MAX_TOKENS,
+            temperature=temperature,
+            response_json=False,
+            fallback_value=None,
+        )
+        if not (result["success"] and result["text"]):
+            break
         narrative = _trim_lines(result["text"].strip(), line_target)
+        misuse = _find_score_misuse(narrative, data)
+        if misuse:
+            logger.warning(f"[Narrative] 점수 오기 감지 (시도 {attempt}/2): {misuse}")
+            result = {"success": False, "text": "", "error": f"score_misuse: {misuse}"}
+            continue
         logger.info(f"[Narrative] Gemini 생성 완료 ({len(narrative)}자)")
         return {
             "success": True,
@@ -333,6 +371,33 @@ def generate_narrative(data: dict) -> dict:
         f"[Narrative] Gemini 실패 → fallback: {str(result.get('error', '?'))[:80]}"
     )
     return _fallback_narrative(data, variant_meta)
+
+
+# 지표명에 바로 이어지는 단독 정수 1~5만 잡는다 ('VIX 지수 1', 'VIX(1)', 'VIX는 현재 1로').
+# 사이에 다른 말이 끼면('VIX 하락과 함께 3대 지수') 다른 수량이므로 제외한다.
+_SCORE_NUM = (
+    r"\s*(?:지수|지표|수치|값|레벨)?\s*(?:[은는이가도의]|역시)?\s*(?:현재|약|단)?\s*[:=(\[\"'‘“]?\s*"
+    r"(?<![\d.+\-])([1-5])"
+    r"(?![\d.]*\d|\s*(?:점|%|/|p|P|포인트|일|주|개|단계|위|년|월|배|시|차|대|번|가지|거래|건|분|할))"
+)
+_VIX_MISUSE_RE = re.compile(r"(?:VIX|변동성\s*지수)" + _SCORE_NUM, re.IGNORECASE)
+_FG_MISUSE_RE = re.compile(
+    r"(?:공포\s*(?:와|·|&|/)?\s*탐욕(?:\s*지수)?|F&G|Fear\s*(?:&|and)\s*Greed)" + _SCORE_NUM,
+    re.IGNORECASE,
+)
+
+
+def _find_score_misuse(text: str, data: dict) -> list[str]:
+    """내부점수(1~5)를 VIX·공포탐욕 지수 값처럼 쓴 표현을 찾는다. 없으면 빈 리스트."""
+    from publishers.fg_display import crypto_fg, legacy_fg, stock_fg
+
+    found = [m.group(0) for m in _VIX_MISUSE_RE.finditer(text)]  # VIX가 5 이하인 경우는 없다
+    actual_fg = {f["value"] for f in (stock_fg(data), crypto_fg(data), legacy_fg(data)) if f}
+    found += [
+        m.group(0) for m in _FG_MISUSE_RE.finditer(text)
+        if int(m.group(1)) not in actual_fg  # F&G는 실제로 5 이하일 수 있다
+    ]
+    return found
 
 
 def _select_spec(data: dict):
