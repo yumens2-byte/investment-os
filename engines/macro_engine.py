@@ -88,8 +88,10 @@ logger = logging.getLogger(__name__)
 # 1. Signal Layer  (출력: 1~5 점수, 낮을수록 Risk-Off 우호)
 # ──────────────────────────────────────────────────────────────
 
-def _score_vix(vix: float) -> dict:
+def _score_vix(vix: Optional[float]) -> dict:
     """VIX → 변동성 압박 점수 (5=극단 공포, 1=안정)"""
+    if vix is None:
+        return {"vix_state": "No Data", "volatility_score": 2}
     if vix < 15:
         level, score = "Low", 1
     elif vix < VIX_LOW_THRESHOLD:
@@ -103,8 +105,10 @@ def _score_vix(vix: float) -> dict:
     return {"vix_state": level, "volatility_score": score}
 
 
-def _score_us10y(us10y: float) -> dict:
+def _score_us10y(us10y: Optional[float]) -> dict:
     """US10Y → 금리 환경 점수 (4=고금리 압박)"""
+    if us10y is None:
+        return {"rate_environment": "No Data", "rate_score": 2}
     if us10y < US10Y_LOW_THRESHOLD:
         env, score = "Low Rate", 1
     elif us10y < US10Y_HIGH_THRESHOLD:
@@ -116,8 +120,14 @@ def _score_us10y(us10y: float) -> dict:
     return {"rate_environment": env, "rate_score": score}
 
 
-def _score_oil(oil: float) -> dict:
+def _score_oil(oil: Optional[float]) -> dict:
     """WTI → 원자재/인플레이션 압박 점수"""
+    if oil is None:
+        return {
+            "oil_state": "No Data",
+            "commodity_pressure_score": 2,
+            "oil_shock_signal": False,
+        }
     if oil < OIL_LOW_THRESHOLD:
         state, score = "Low", 1
     elif oil < OIL_HIGH_THRESHOLD:
@@ -133,8 +143,13 @@ def _score_oil(oil: float) -> dict:
     }
 
 
-def _score_dxy(dxy: float) -> dict:
+def _score_dxy(dxy: Optional[float]) -> dict:
     """Dollar Index → 유동성 축소 신호"""
+    if dxy is None:
+        return {
+            "dollar_state": "No Data",
+            "dollar_tightening_signal": False,
+        }
     if dxy < 98:
         state, score = "Weak", 1
     elif dxy < DXY_HIGH_THRESHOLD:
@@ -2193,8 +2208,9 @@ def run_macro_engine(
     market_score = compute_market_score(signals)
 
     # ── 로그 출력 ──
+    vix_log = f"{vix:.1f}" if vix is not None else "N/A"
     logger.info(
-        f"[MacroEngine] VIX={vix:.1f}({signals['vix_state']}) | "
+        f"[MacroEngine] VIX={vix_log}({signals['vix_state']}) | "
         f"Rate={signals['rate_environment']} | "
         f"Oil={signals['oil_state']} | "
         f"Dollar={signals['dollar_state']}"

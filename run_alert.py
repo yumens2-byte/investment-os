@@ -563,8 +563,8 @@ def run() -> dict:
 
     _snap_valid  = True
     _snap_errors = []
-    vix_val      = snapshot.get("vix",   0)
-    spy_val      = snapshot.get("sp500", 0)
+    vix_val      = snapshot.get("vix") or 0
+    spy_val      = snapshot.get("sp500") or 0
 
     if vix_val <= 0:
         _snap_errors.append(f"VIX 비정상: {vix_val}")
@@ -658,7 +658,7 @@ def run() -> dict:
         if signal.alert_type == "VIX_COUNTDOWN":
             from core.alert_history         import should_send_countdown, record_countdown
             from publishers.alert_formatter import format_countdown_tweet
-            vix_now   = signal.snapshot.get("vix", 0)
+            vix_now   = signal.snapshot.get("vix") or 0
             from engines.alert_engine import VIX_COUNTDOWN_LEVELS
             triggered = max(
                 (lvl for lvl in VIX_COUNTDOWN_LEVELS if vix_now >= lvl), default=None
@@ -902,7 +902,7 @@ def run() -> dict:
             )
 
             if vix_crossed and vix_level:
-                vix_now = snap.get("vix", 0)
+                vix_now = snap.get("vix") or 0
                 pm_text = format_vix_premium(vix_now, prev_vix, regime, risk)
                 tg_send(pm_text, channel="paid")
                 logger.info(f"[run_alert] 유료 채널 VIX {vix_level} 알람 발송")
