@@ -1,6 +1,15 @@
 """
-collectors/yahoo_finance.py (v1.7.0)
+collectors/yahoo_finance.py (v2.0.0)
 =====================================
+v2.0.0 (2026-12-31): 선물 티커(CL=F/GC=F/HG=F) range=5d 빈 응답 fallback
+- Yahoo v8 chart API는 선물 티커에 range=5d를 주면 HTTP 200이지만 timestamp 0개·
+  indicators.quote[0] == {} 로 응답 → quote[0]["close"] 에서 KeyError: 'close'
+  (PR #52 본문에서 조사한 로그 [YF] requests fallback 실패 CL=F: 'close')
+- range=5d 응답에서 timestamp가 없거나 close를 뽑을 수 없으면(또는 유효 종가 2개 미만)
+  range=1mo로 1회 재시도 (_extract_chart_closes / _fetch_chart_closes_with_requests)
+- yfinance fallback도 period="5d" 결과가 비면 period="1mo"로 1회 재시도
+- 5d가 정상 응답한 티커는 기존과 동일하게 1회 요청만 수행. 가짜 가격 생성 없음.
+
 v1.7.0 (2026-04-07): 운영 로그 정리 + PCR graceful degradation
 - yfinance 라이브러리 자체 로거(레벨=ERROR) 차단:
   · GitHub Actions에서 모든 ticker가 1차 yfinance 시도 → 실패 → requests fallback
@@ -52,7 +61,7 @@ from config.settings import TICKER_MAP, ETF_CORE, ETF_SIGNAL
 logger = logging.getLogger(__name__)
 
 
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # v1.7.0: yfinance 라이브러리 로그 noise 차단
@@ -62,6 +71,21 @@ logging.getLogger("peewee").setLevel(logging.CRITICAL)
 
 # 티커 1개당 최대 대기 시간 (초)
 _FETCH_TIMEOUT_SEC = 15
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v2.0.0: Yahoo v8 chart 요청 파라미터 + 빈 응답(range=1mo) fallback
+# ─────────────────────────────────────────────────────────────────────────────
+_YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+_YAHOO_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+}
+_YAHOO_PRIMARY_RANGE = "5d"
+_YAHOO_FALLBACK_RANGE = "1mo"
 
 # PCR 수집 소스별 timeout
 _PCR_TIMEOUT_SEC = 5
@@ -100,8 +124,11 @@ def _fetch_with_yfinance(ticker_symbol: str, mode: str = "change") -> Optional[f
         try:
             import yfinance as yf
             ticker = yf.Ticker(ticker_symbol)
-            hist = ticker.history(period="5d")
-            if hist.empty or len(hist) < 2:
+            hist = ticker.history(period=_YAHOO_PRIMARY_RANGE)
+            if hist is None or hist.empty or len(hist) < 2:
+                # v2.0.0: requests 경로와 동일 — 선물 티커의 5d 빈 응답 시 1mo 재시도
+                hist = ticker.history(period=_YAHOO_FALLBACK_RANGE)
+            if hist is None or hist.empty or len(hist) < 2:
                 return None
             if mode == "price":
                 return float(hist["Close"].iloc[-1])
@@ -117,30 +144,61 @@ def _fetch_with_yfinance(ticker_symbol: str, mode: str = "change") -> Optional[f
     return _run_with_timeout(_do, _FETCH_TIMEOUT_SEC)
 
 
+def _extract_chart_closes(payload) -> list:
+    """
+    Yahoo v8 chart 응답에서 None을 제외한 종가 목록을 추출한다 (v2.0.0).
+
+    timestamp가 없거나 indicators.quote[0]가 비어 있거나 close 키가 없으면
+    빈 리스트를 반환한다. (선물 티커의 range=5d 응답이 이 형태 — KeyError 방지)
+    """
+    try:
+        result = payload["chart"]["result"][0]
+    except (KeyError, IndexError, TypeError):
+        return []
+    if not isinstance(result, dict):
+        return []
+    timestamps = result.get("timestamp") or []
+    quote = ((result.get("indicators") or {}).get("quote") or [{}])[0] or {}
+    closes = quote.get("close") or []
+    if not timestamps or not closes:
+        return []
+    return [c for c in closes if c is not None]
+
+
+def _fetch_chart_closes_with_requests(ticker_symbol: str, range_: str) -> Optional[list]:
+    """
+    Yahoo v8 chart API 일봉 종가 조회 (v2.0.0).
+
+    HTTP 200이 아니면 None(요청 실패), 200이면 _extract_chart_closes 결과(빈 리스트
+    포함)를 반환해 호출부가 빈 응답만 range=1mo로 재시도할 수 있게 한다.
+    """
+    import requests
+    resp = requests.get(
+        _YAHOO_CHART_URL.format(ticker=ticker_symbol),
+        headers=_YAHOO_HEADERS,
+        params={"interval": "1d", "range": range_},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        logger.warning(f"[YF] requests HTTP {resp.status_code}: {ticker_symbol}")
+        return None
+    return _extract_chart_closes(resp.json())
+
+
 def _fetch_with_requests(ticker_symbol: str, mode: str = "change") -> Optional[float]:
     """requests로 Yahoo Finance v8 API 직접 호출 (fallback)"""
     try:
-        import requests
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker_symbol}"
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/json",
-        }
-        params = {"interval": "1d", "range": "5d"}
-        resp = requests.get(
-            url, headers=headers, params=params,
-            timeout=10
-        )
-        if resp.status_code != 200:
-            logger.warning(f"[YF] requests HTTP {resp.status_code}: {ticker_symbol}")
+        closes = _fetch_chart_closes_with_requests(ticker_symbol, _YAHOO_PRIMARY_RANGE)
+        if closes is None:
             return None
-        result = resp.json()
-        closes = result["chart"]["result"][0]["indicators"]["quote"][0]["close"]
-        closes = [c for c in closes if c is not None]
+        if len(closes) < 2:
+            # v2.0.0: 선물 티커(CL=F/GC=F/HG=F)는 range=5d가 HTTP 200 + 빈 응답
+            # → range=1mo로 1회 재시도 (실제 Yahoo 종가만 사용, 가짜 가격 없음)
+            logger.info(
+                f"[YF] range={_YAHOO_PRIMARY_RANGE} 빈 응답 → "
+                f"range={_YAHOO_FALLBACK_RANGE} 재시도: {ticker_symbol}"
+            )
+            closes = _fetch_chart_closes_with_requests(ticker_symbol, _YAHOO_FALLBACK_RANGE) or []
         if len(closes) < 2:
             return None
         if mode == "price":
