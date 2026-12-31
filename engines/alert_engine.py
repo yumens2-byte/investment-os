@@ -171,7 +171,7 @@ def _vix_alert(snapshot: dict, prev_snapshot: Optional[dict]) -> Optional[AlertS
       VIX >= L1(28) → L1, x_eligible=False
       전일 대비 15%+ 급등 시 L1 → L2 격상 (격상 후 x_eligible=True)
     """
-    vix = snapshot.get("vix", 0)
+    vix = snapshot.get("vix") or 0
     if vix <= 0:
         return None
 
@@ -191,7 +191,9 @@ def _vix_alert(snapshot: dict, prev_snapshot: Optional[dict]) -> Optional[AlertS
 
     # 전일 대비 급등 체크 → L1이면 L2로 격상
     if prev_snapshot:
-        prev_vix = prev_snapshot.get("vix", vix)
+        prev_vix = prev_snapshot.get("vix")
+        if prev_vix is None:
+            prev_vix = vix
         if prev_vix > 0:
             surge_pct = (vix - prev_vix) / prev_vix * 100
             if surge_pct >= VIX_SURGE_PCT and level == "L1":
@@ -219,7 +221,9 @@ def _spy_alert(snapshot: dict) -> Optional[AlertSignal]:
       SPY <= L2(-4%) → L2, x_eligible=True
       SPY <= L1(-2.5%) → L1, x_eligible=False
     """
-    spy = snapshot.get("sp500", 0)
+    spy = snapshot.get("sp500")
+    if spy is None:
+        return None
 
     if spy <= SPY_L3:
         # FIX BUG-4: x_eligible 명시
@@ -264,8 +268,8 @@ def _oil_alert(snapshot: dict, prev_snapshot: Optional[dict]) -> Optional[AlertS
       전일 대비 +4% 급등 → L1, x_eligible=False (급등이지만 가격은 $100 미만)
       두 조건 동시 → L2, x_eligible=True
     """
-    oil = snapshot.get("oil", 0)
-    if oil <= 0:
+    oil = snapshot.get("oil")
+    if oil is None or oil <= 0:
         return None
 
     price_shock = oil >= OIL_SHOCK_PRICE
@@ -273,7 +277,9 @@ def _oil_alert(snapshot: dict, prev_snapshot: Optional[dict]) -> Optional[AlertS
     surge_pct   = 0.0
 
     if prev_snapshot:
-        prev_oil = prev_snapshot.get("oil", oil)
+        prev_oil = prev_snapshot.get("oil")
+        if prev_oil is None:
+            prev_oil = oil
         if prev_oil > 0:
             surge_pct = (oil - prev_oil) / prev_oil * 100
             if surge_pct >= OIL_SURGE_PCT:
@@ -316,8 +322,8 @@ def _fed_shock_alert(
     if not fed_detected or spy_alert is None:
         return None
 
-    spy = snapshot.get("sp500", 0)
-    vix = snapshot.get("vix", 0)
+    spy = snapshot.get("sp500") or 0
+    vix = snapshot.get("vix") or 0
 
     if spy <= SPY_L2 or (spy <= SPY_L1 and vix >= VIX_L1):
         level  = "L3"
@@ -346,9 +352,11 @@ def _crisis_alert(snapshot: dict) -> Optional[AlertSignal]:
     3개 동시 → L3, x_eligible=True
     2개 동시 → L2, x_eligible=True
     """
-    vix   = snapshot.get("vix", 0)
-    spy   = snapshot.get("sp500", 0)
-    us10y = snapshot.get("us10y", 4.0)
+    vix   = snapshot.get("vix") or 0
+    spy   = snapshot.get("sp500") or 0
+    us10y = snapshot.get("us10y")
+    if us10y is None:
+        us10y = 4.0
 
     crisis_count = 0
     if vix   >= VIX_L2: crisis_count += 1
@@ -883,7 +891,7 @@ def _vix_countdown_alert(
 
     x_eligible=False: 사전 경고 목적, 즉시 X 발행 불필요
     """
-    vix = snapshot.get("vix", 0)
+    vix = snapshot.get("vix") or 0
     if vix <= 0:
         return None
 
@@ -1080,8 +1088,10 @@ def run_alert_engine(
     # FIX BUG-3: 동적 속성 추가(a.vix_premium_level = ...) 방식 제거.
     #             AlertSignal dataclass에 필드가 선언되어 있으므로
     #             직접 속성 할당으로 타입 안전하게 처리.
-    vix_now    = snapshot.get("vix", 0)
-    vix_before = (prev_snapshot or {}).get("vix", vix_now)
+    vix_now    = snapshot.get("vix") or 0
+    vix_before = (prev_snapshot or {}).get("vix")
+    if vix_before is None:
+        vix_before = vix_now
 
     # 현재 VIX가 속하는 프리미엄 레벨 판별
     premium_vix_level: Optional[int] = None
