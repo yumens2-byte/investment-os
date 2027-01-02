@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from gen.nuna_weekly.config import DISCLAIMER as _NUNA_DISCLAIMER
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 KST = ZoneInfo("Asia/Seoul")
 NY = ZoneInfo("America/New_York")
@@ -20,7 +20,7 @@ OUT_ROOT = PKG_DIR / "out"
 FIXTURES = PKG_DIR / "fixtures"
 
 DISCLAIMER = _NUNA_DISCLAIMER
-TASK_VERSION = "1.0.0"                 # docs/weekly_copy_task.md 의 TASK_VERSION 과 같아야 한다
+TASK_VERSION = "1.1.0"                 # docs/weekly_copy_task.md 의 TASK_VERSION 과 같아야 한다
 
 # ── 소재·일정 (요일 고정) ──────────────────────────────────────────
 TOPICS: tuple[str, ...] = ("fx_flip", "lev_gap", "ant_talk")
@@ -98,12 +98,17 @@ ACCOUNT_ENV = {"instagram": "NUNA_INSTAGRAM_ACCOUNT_ID", "threads": "NUNA_THREAD
 ZERNIO_BASE = "https://api.zernio.com/v2"
 ZERNIO_TIMEOUT_SEC = 60
 COMMON_TAGS = ("미국주식", "서학개미")
+IG_CTA = {"fx_flip": "환전 전에 저장해 두세요", "lev_gap": "다시 볼 수 있게 저장해 두세요",
+          "ant_talk": "다시 볼 수 있게 저장해 두세요"}
 IG_EXTRA_TAGS = ("재테크", "주식공부")
 TALK_TAG = "주식공감"                  # 종목이 없는 소재의 세 번째 태그
 THREADS_TOPIC_TAGS = ("미국주식", "미국증시")   # 회차마다 번갈아 사용
 
+VALIDATION_RETRIES = 2                 # 사전 검사만. 예약 요청은 재시도하지 않는다
+
 # ── 예약 실행이 dry_run 이어도 수행하는 동작 (README '모드 예외') ──
-GUARD_CANCEL_ENABLED = True            # 취소는 안전 방향 동작
+GUARD_CANCEL_ENABLED = True            # 예약 취소와 재확인 기록(안전 방향 동작)
+RECHECK_MISS_WINDOW_H = 24             # 이 시간 안에 재확인 없이 나간 회차를 알린다
 METRICS_RECORD_ENABLED = True          # 이미 발행된 대상이 있을 때만 성과를 읽고 기록
 
 # ── 성과 ──────────────────────────────────────────────────────────

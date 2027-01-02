@@ -14,9 +14,9 @@ from typing import Any
 from . import config
 from .zernio_v2 import NotFound, PlanError, ZernioError
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.metrics")
-ACTIVE = ("SCHEDULED", "PARTIAL", "UNKNOWN", "PUBLISHED")
+ACTIVE = ("APPROVED", "SCHEDULED", "PARTIAL", "UNKNOWN", "PUBLISHED")
 
 
 def _int(v: Any) -> int | None:
@@ -65,7 +65,7 @@ def _confirm(store: Any, ep: Mapping[str, Any], t: dict[str, Any], client: Any, 
 def collect(store: Any, client_for: Callable[[str], Any], now: datetime, write: bool) -> dict[str, int]:
     log.info("[feebiz:metrics] v%s 시작", VERSION)
     since = now - timedelta(hours=config.CHECKPOINTS_H[-1] + 2 * config.CHECKPOINT_TOLERANCE_H)
-    out = {"episodes": 0, "confirmed": 0, "recorded": 0, "failed": 0}
+    out = {"episodes": 0, "confirmed": 0, "recorded": 0, "held": 0, "failed": 0}
     wanted: dict[str, list[tuple[dict[str, Any], int]]] = {}
     for ep in store.episodes_by_status(ACTIVE, since.isoformat(), now.isoformat()):
         out["episodes"] += 1
@@ -104,6 +104,12 @@ def collect(store: Any, client_for: Callable[[str], Any], now: datetime, write: 
             if not hit or raw.get("syncStatus") in ("pending", "unavailable"):
                 continue
             t, hour = hit
+            synced = _time(raw.get("lastSyncedAt"))
+            if synced is None:
+                log.warning("확인 필요: lastSyncedAt 없음 — 동기화 시점을 모른 채 저장 %s %sh", t["platform"], hour)
+            elif synced < _time(t["published_at"]) + timedelta(hours=hour):
+                out["held"] += 1                # 측정 시점 이전 값 — 다음 실행에서 다시 읽는다
+                continue
             if write:
                 store.add_metric(metric_row("feebiz", t["platform"], t["post_id"], hour, raw, t["published_at"], now))
             out["recorded"] += 1

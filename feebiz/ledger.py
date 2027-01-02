@@ -12,13 +12,14 @@ import logging
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from gen.nuna_weekly import db as nuna_db
 from gen.nuna_weekly import secret_env
 
 from . import config
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.ledger")
 
 WRITE_TABLES = frozenset({"feebiz_episodes", "feebiz_targets", "feebiz_costs", "feebiz_metrics"})
@@ -48,6 +49,8 @@ def month_start_iso() -> str:
 
 class RestStore:
     def __init__(self, rest: Any = None) -> None:
+        # 연결 오류 문구에는 URL 이 아니라 호스트만 나오므로 호스트를 따로 등록해야 가려진다
+        secret_env.register(urlsplit(secret_env.optional("SUPABASE_URL") or "").hostname)
         self._rest = rest or nuna_db.RestStore()
 
     def _call(self, method: str, table: str, *, params: Mapping[str, str] | None = None, body: Any = None,
@@ -92,6 +95,9 @@ class RestStore:
 
     def note_episode(self, episode_id: str, error: str) -> None:
         self._patch("feebiz_episodes", {"episode_id": f"eq.{episode_id}"}, {"last_error": safe_error(error)})
+
+    def mark_rechecked(self, episode_id: str, at: str) -> None:
+        self._patch("feebiz_episodes", {"episode_id": f"eq.{episode_id}"}, {"rechecked_at": at})
 
     def get_copy(self, episode_id: str) -> dict[str, Any] | None:
         rows = self._call("GET", "feebiz_copies", params={"episode_id": f"eq.{episode_id}", "select": "*"})
@@ -160,7 +166,7 @@ class MemoryStore:
 
     def create_episode(self, row):
         self.writes += 1
-        self.episodes.setdefault(row["episode_id"], {"facts_json": None, "media_json": None, "last_error": None, **row})
+        self.episodes.setdefault(row["episode_id"], {"facts_json": None, "media_json": None, "last_error": None, "rechecked_at": None, **row})
 
     def week_episodes(self, week_start):
         rows = [dict(e) for e in self.episodes.values() if e["week_start"] == week_start.isoformat()]
@@ -190,6 +196,10 @@ class MemoryStore:
     def note_episode(self, episode_id, error):
         self.writes += 1
         self.episodes[episode_id]["last_error"] = safe_error(error)
+
+    def mark_rechecked(self, episode_id, at):
+        self.writes += 1
+        self.episodes[episode_id]["rechecked_at"] = at
 
     def get_copy(self, episode_id):
         return self.copies.get(episode_id)

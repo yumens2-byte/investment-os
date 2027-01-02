@@ -7,7 +7,7 @@ from typing import Any
 
 from . import config
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class TopicError(ValueError):
@@ -71,6 +71,11 @@ def fx_flip_ok(r_usd: float, r_krw: float) -> bool:
 def lev_gap_ok(r_lev: float, r_base: float) -> bool:
     simple = r_base * config.LEV_MULTIPLE
     return simple > -100 and round(abs(r_lev - simple), 6) >= config.LEV_GAP_MIN_DIFF
+
+
+def gap_direction(r_lev: float, r_base: float) -> str:
+    """실제 수익률이 단순 3배보다 높으면 above, 낮으면 below, 같으면 equal (화면에 보이는 값 기준)."""
+    return {1: "above", -1: "below", 0: "equal"}[_sign(round(r_lev, 1) - round(r_base, 1) * config.LEV_MULTIPLE)]
 
 
 def condition_ok(facts: Mapping[str, Any]) -> bool:
@@ -150,7 +155,8 @@ def display_values(facts: Mapping[str, Any], spoken: bool = False) -> dict[str, 
         base = round(facts["r_base"], 1)
         simple = base * config.LEV_MULTIPLE
         out |= {"BASE_SYMBOL": facts["base_symbol"], "R_LEV": pct(facts["r_lev"]), "R_BASE": pct(base),
-                "R_3X": pct(simple), "GAP": f"{abs(round(facts['r_lev'], 1) - round(simple, 1)):.1f}{gap_unit}"}
+                "R_3X": pct(simple), "GAP": f"{abs(round(facts['r_lev'], 1) - round(simple, 1)):.1f}{gap_unit}",
+                "GAP_DIR": {"above": "높음", "below": "낮음", "equal": "같음"}[gap_direction(facts["r_lev"], base)]}
     return out
 
 
@@ -161,10 +167,10 @@ def required_numbers(topic: str) -> tuple[str, ...]:
 
 def longest_facts(topic: str) -> dict[str, Any]:
     """자리표시가 가장 길어지는 가상 사실 — 길이·배치 검사 전용."""
-    base = {"topic": topic, "symbol": "GOOGL", "period_label": "2026년 연초 대비", "asof": "2026-12-24",
+    base = {"topic": topic, "symbol": "GOOGL", "period_label": "2026년 연초 대비", "period_kind": "ytd", "asof": "2026-12-24",
             "base_date": "2025-12-31", "source": config.SOURCE_TEXT, "usdkrw": 1439.0, "sample": False}
     if topic == "fx_flip":
         return base | {"r_usd": -188.8, "r_krw": -199.9, "fx_start": 1888.8, "fx_end": 1488.8}
     if topic == "lev_gap":
-        return base | {"base_symbol": "SOXX", "r_lev": -188.8, "r_base": -188.8}
+        return base | {"base_symbol": "SOXX", "r_lev": -588.8, "r_base": -188.8}
     return base

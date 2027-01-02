@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 from . import config, render
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.video")
 
 GROW_FRAMES = 18

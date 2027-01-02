@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 DRY, SHADOW, LIVE = "dry_run", "shadow", "live"
 LIVE_TASKS = frozenset({"publish"})
@@ -30,6 +30,12 @@ def require(task: str, mode: str) -> str:
     if mode == LIVE and task not in LIVE_TASKS:
         raise ModeError(f"{task} 단계는 live 로 실행할 수 없습니다 — publish 전용")
     return mode
+
+
+def require_actions(mode: str) -> None:
+    """shadow·live 는 GitHub Actions 에서만 허용한다 — 로컬 PC 의 유료 호출·DB 쓰기·발행을 막는다."""
+    if mode != DRY and os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ModeError(f"{mode} 는 GitHub Actions 에서만 실행할 수 있습니다")
 
 
 def is_schedule() -> bool:

@@ -20,7 +20,7 @@ from . import VERSION as PKG_VERSION
 from . import channels, config, facts, ledger, metrics, notify, render, runmode, topics, tts, validate, video
 from .zernio_v2 import PostResult, ZernioError, ZernioV2
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.pipeline")
 
 
@@ -62,6 +62,7 @@ class Context:
 
 def _start(task: str, ctx: Context) -> None:
     runmode.require(task, ctx.mode)
+    runmode.require_actions(ctx.mode)
     log.info("[feebiz:pipeline] v%s 시작 · %s · mode=%s", VERSION, task, ctx.mode)
 
 
@@ -179,11 +180,11 @@ def load_copy(store: Any, ep: Mapping[str, Any]) -> tuple[dict[str, Any] | None,
     return (None, "원고 검사 실패: " + "; ".join(errors[:5])) if errors else (copy, "")
 
 
-def _upload(ctx: Context, files: Mapping[str, Path]) -> dict[str, dict[str, str]]:
+def _upload(ctx: Context, files: Mapping[str, Path], eid: str) -> dict[str, dict[str, str]]:
     """영상은 두 키에 각각 올린다 — 한쪽 게시물을 지워도 다른 쪽 파일이 사라지지 않게."""
     main, sub = ctx.client("main"), ctx.client("sub")
-    return {"video": {"main": main.upload(files["video"]), "sub": sub.upload(files["video"])},
-            "cover": {"main": main.upload(files["cover"])}, "card": {"main": main.upload(files["card"])}}
+    return {"video": {"main": main.upload(files["video"], eid), "sub": sub.upload(files["video"], eid)},
+            "cover": {"main": main.upload(files["cover"], eid)}, "card": {"main": main.upload(files["card"], eid)}}
 
 
 def _render_one(ctx: Context, ep: dict[str, Any]) -> bool:
@@ -200,7 +201,9 @@ def _render_one(ctx: Context, ep: dict[str, Any]) -> bool:
     if ctx.tts_backend is None:
         ctx.tts_backend = tts.make_backend(False)
     made = produce(ctx, ep["facts_json"], copy, ctx.tts_backend, store, ctx.out_root / eid)
-    media = _upload(ctx, made["files"]) | {"copy_sha256": validate.copy_sha256(copy), "krw": made["krw"]}
+    media = _upload(ctx, made["files"], eid) | {
+        "copy_sha256": validate.copy_sha256(copy), "facts_sha256": validate.copy_sha256(ep["facts_json"]),
+        "krw": made["krw"]}
     if not store.transition(eid, "COPY_OK", "RENDERED", {"media_json": media, "last_error": None}):
         raise ledger.StoreError("RENDERED 기록 실패")
     return True
@@ -265,12 +268,24 @@ def _posts(ep: Mapping[str, Any], store: Any, account: Callable[[str], str]) -> 
     media = ep.get("media_json") or {}
     if media.get("copy_sha256") != validate.copy_sha256(copy):
         raise channels.ChannelError("미리보기 이후 원고가 바뀜")
+    if media.get("facts_sha256") != validate.copy_sha256(ep["facts_json"]):
+        raise channels.ChannelError("미리보기 이후 수치가 바뀜")
     when = datetime.fromisoformat(ep["scheduled_for"]).astimezone(config.KST)
     return {p: channels.build_post(p, ep["facts_json"], copy, media, when, account(p)) for p in config.PLATFORMS}
 
 
 def _account(p: str) -> str:
     return secret_env.require(config.ACCOUNT_ENV[p])
+
+
+def _recheck(ctx: Context, ep: Mapping[str, Any]) -> str:
+    """수치 회차를 최신 시세로 다시 계산한다. 빈 문자열 = 그대로 발행해도 됨."""
+    if ep["topic"] not in config.NUMBER_TOPICS:
+        return ""
+    try:
+        return topics.still_true(ep["facts_json"], facts.recompute(ep["facts_json"], ctx.quotes(), ctx.now()))[1]
+    except facts.FactsError as e:
+        return f"재확인 불가: {e}"
 
 
 def _publish_dry(ctx: Context, eps: list[dict[str, Any]]) -> int:
@@ -289,6 +304,11 @@ def _publish_dry(ctx: Context, eps: list[dict[str, Any]]) -> int:
                  _lead_ok(ctx, when))
         if ep["status"] != "STAGED":
             continue
+        why = _recheck(ctx, ep)
+        log.info("  최신 시세 재확인 %s", why or "통과")
+        if why:
+            code = 1
+            _problem(f"{ep['episode_id']} live 에서 예약되지 않을 회차: {why}")
         for p, body in _posts(ep, ctx.db(), _account).items():
             errors = ctx.client(config.KEY_ALIAS[p]).validate_post(body)
             log.info("  %s 사전 검사 %s", p, "통과" if not errors else errors)
@@ -363,7 +383,14 @@ def run_publish(ctx: Context, week: date) -> int:
             code = 1
             _problem(f"{eid} 요청 본문 작성 실패 — STAGED 유지: {e}")
             continue
+        why = _recheck(ctx, ep)
+        if why:
+            code = 1
+            store.note_episode(eid, why)
+            _problem(f"{eid} 최신 시세와 맞지 않아 예약하지 않음 — STAGED 유지: {why}")
+            continue
         if not store.transition(eid, "STAGED", "APPROVED", {
+                "rechecked_at": ctx.now().isoformat() if ep["topic"] in config.NUMBER_TOPICS else None,
                 "approved_at": ctx.now().isoformat(), "approved_by": actor,
                 "approved_run_id": ctx.run_info.get("run_id"), "mode": ctx.mode}):
             log.info("%s 다른 실행이 먼저 승인함", eid)
@@ -374,13 +401,18 @@ def run_publish(ctx: Context, week: date) -> int:
                                  "topic_tag": body["platforms"][0]["platformOptions"].get("topicTag")})
         states = [_send(ctx, ep, p, body, when) for p, body in posts.items()]
         final = final_status(states)
-        store.transition(eid, "APPROVED", final, {} if final == "SCHEDULED" else {
-            "last_error": ", ".join(f"{p}={s}" for p, s in zip(posts, states, strict=True))})
+        if not store.transition(eid, "APPROVED", final, {"last_error": None} if final == "SCHEDULED" else {
+                "last_error": ", ".join(f"{p}={s}" for p, s in zip(posts, states, strict=True))}):
+            code = 1
+            _problem(f"{eid} 예약 도중 다른 실행이 상태를 바꿈 — Zernio 화면에서 확인")
         log.info("%s → %s", eid, final)
         if final not in ("SCHEDULED", "EXPIRED"):
             code = 1
             _problem(f"{eid} {final}: " + ", ".join(f"{p}={s}" for p, s in zip(posts, states, strict=True)))
     return code
+
+
+LIVE_STATES = ("APPROVED", "SCHEDULED", "PARTIAL", "UNKNOWN")     # Zernio 에 예약이 남아 있을 수 있는 상태
 
 
 # ── guard ─────────────────────────────────────────────────────────
@@ -393,6 +425,9 @@ def _cancel(ctx: Context, ep: Mapping[str, Any], why: str) -> None:
                 store.move_target(eid, t["platform"], "SCHEDULED", "CANCELLED", {"last_error": ledger.safe_error(why)})
             except (ZernioError, ledger.StoreError) as e:
                 left.append(f"{t['platform']}: {e}")
+        elif t["status"] == "PENDING":          # 아직 보내지 않은 채널 — 진행 중인 발행이 집어 가지 못하게 막는다
+            if not store.move_target(eid, t["platform"], "PENDING", "CANCELLED", {"last_error": ledger.safe_error(why)}):
+                left.append(f"{t['platform']}: 처리 중")
         elif t["status"] in ("UNKNOWN", "REQUESTING", "SCHEDULED"):
             left.append(f"{t['platform']}: {t['status']}")
     if left:
@@ -403,18 +438,31 @@ def _cancel(ctx: Context, ep: Mapping[str, Any], why: str) -> None:
         _problem(f"{eid} 예약 취소: {why}")
 
 
+def _missed(ctx: Context, now: datetime) -> int:
+    """guard 가 예약 시각 뒤에 돌았다면, 당일 재확인 없이 나간 수치 회차를 알린다."""
+    code = 0
+    since = now - timedelta(hours=config.RECHECK_MISS_WINDOW_H)
+    for ep in ctx.db().episodes_by_status((*LIVE_STATES, "PUBLISHED"), since.isoformat(), now.isoformat()):
+        done = ep.get("rechecked_at")
+        if ep["topic"] not in config.NUMBER_TOPICS or (
+                done and datetime.fromisoformat(done).astimezone(config.KST).date().isoformat() >= ep["publish_date"]):
+            continue
+        code = 1
+        _problem(f"{ep['episode_id']} 당일 재확인 없이 예약 시각이 지남 — 게시물의 수치를 직접 확인")
+    return code
+
+
 def run_guard(ctx: Context) -> int:
     """오늘 나갈 수치 회차를 최신 종가로 다시 계산한다. 틀려졌으면 취소하고 1 을 돌려준다(알림)."""
     _start("guard", ctx)
     now = ctx.now()
     act = ctx.writes or (ctx.scheduled_run and config.GUARD_CANCEL_ENABLED)
     day_end = now.astimezone(config.KST).replace(hour=23, minute=59, second=59, microsecond=0)
-    eps = [e for e in ctx.db().episodes_by_status(("SCHEDULED", "PARTIAL", "UNKNOWN"), now.isoformat(),
-                                                  day_end.isoformat()) if e["topic"] in config.NUMBER_TOPICS]
+    code = _missed(ctx, now)
+    eps = [e for e in ctx.db().episodes_by_status(LIVE_STATES, now.isoformat(), day_end.isoformat())
+           if e["topic"] in config.NUMBER_TOPICS]
     if not eps:
         log.info("오늘 재확인할 예약 없음")
-        return 0
-    code = 0
     for ep in eps:
         try:
             ok, why = topics.still_true(ep["facts_json"], facts.recompute(ep["facts_json"], ctx.quotes(), now))
@@ -423,6 +471,8 @@ def run_guard(ctx: Context) -> int:
             _problem(f"{ep['episode_id']} 재확인 불가 — 예약 유지, 사람이 확인: {e}")
             continue
         log.info("%s 재확인 %s %s", ep["episode_id"], "유지" if ok else "불일치", why)
+        if act:
+            ctx.db().mark_rechecked(ep["episode_id"], now.isoformat())
         if ok:
             continue
         code = 1

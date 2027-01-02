@@ -16,7 +16,7 @@ from gen.nuna_weekly import secret_env
 
 from . import ledger, notify, pipeline, runmode, topics
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.main")
 
 

@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# feebiz_weekly.yml — 원고 재검사, 음성·영상 제작, Notion 미리보기 (v1.0.0, DN2027_0156)
+# feebiz_weekly.yml — 원고 재검사, 음성·영상 제작, Notion 미리보기 (v1.1.0, DN2027_0156)
 #   cron(UTC) "23 6 * * 0" = 일 15:23 KST → job weekly
-#   예약 실행 모드는 dry_run 고정(더미 영상). shadow 로 바꾸려면 아래 RUN_MODE 의 마지막 값을 PR 로 바꾼다.
+#   예약 실행 모드는 dry_run 고정(더미 영상). shadow 로 바꾸려면 job env 의 RUN_MODE 마지막 값을 PR 로 바꾼다.
 #   timeout 45분 = 설치 + 회차 3편(음성 1건 + 합성 + 업로드 4건)
 # ─────────────────────────────────────────────────────────────────────────────
 name: feebiz-weekly
@@ -32,6 +32,8 @@ jobs:
   weekly:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -43,7 +45,6 @@ jobs:
         run: pip install -r feebiz/requirements.txt
       - name: 제작
         env:
-          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
           IN_WEEK_START: ${{ github.event_name == 'workflow_dispatch' && inputs.week_start || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -52,8 +53,9 @@ jobs:
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
           ZERNIO_API_SUB_KEY: ${{ secrets.ZERNIO_API_SUB_KEY }}
         run: python -m feebiz weekly --week-start "$IN_WEEK_START"
-      - name: 산출물 보관 (3일)
-        if: ${{ !cancelled() }}
+      # 공개 레포의 산출물은 누구나 받을 수 있다 — 발행 전 원고·영상이 나가지 않도록 dry_run 에서만 올린다
+      - name: 더미 산출물 보관 (3일, dry_run 전용)
+        if: ${{ !cancelled() && env.RUN_MODE == 'dry_run' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: feebiz-weekly-${{ github.run_id }}-${{ github.run_attempt }}

@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from gen.nuna_weekly import secret_env
 from gen.nuna_weekly.backends.tts import DummyTTS, GeminiTTSBackend, TTSError, probe_seconds
 
 from . import config, ledger, topics
 from .validate import substitute
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.tts")
 
 SUBTITLE_MAX = 24
@@ -30,8 +31,22 @@ class Voice:
     krw: float
 
 
-def make_backend(dry: bool) -> Any:
-    return DummyTTS() if dry else GeminiTTSBackend(model=config.TTS_MODEL)
+def gemini_client(http_client: Any = None) -> Any:
+    """자동 재시도를 끈 SDK 클라이언트. 재시도는 원장에 없는 중복 과금이 된다.
+
+    google-genai 2.31.0 은 attempts=0 을 1 로 바꾸고(_api_client.py:624-625), interactions 는 그 1 을
+    '재시도 횟수'로 써서 한 번 더 보낸다(_gaos/google_genai.py:160). -1 이어야 두 경로 모두 재시도가 없다.
+    SDK 버전을 올리면 test_a5_gemini_is_called_once 로 다시 확인한다.
+    """
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(api_key=secret_env.require("GEMINI_API_SUB_PAY_KEY"), http_options=types.HttpOptions(
+        retry_options=types.HttpRetryOptions(attempts=-1), httpx_client=http_client))
+
+
+def make_backend(dry: bool, http_client: Any = None) -> Any:
+    return DummyTTS() if dry else GeminiTTSBackend(client=gemini_client(http_client), model=config.TTS_MODEL)
 
 
 def spoken_text(copy: Mapping[str, Any], facts: Mapping[str, Any]) -> str:

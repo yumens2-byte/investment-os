@@ -13,7 +13,7 @@ from typing import Any
 from . import config, render, topics
 from .validate import substitute
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class ChannelError(ValueError):

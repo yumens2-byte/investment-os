@@ -17,7 +17,7 @@ from gen.nuna_weekly.cards import find_font
 from . import config, topics
 from .validate import substitute
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 Box = tuple[int, int, int, int]
 WHITE, GRAY, INK = (255, 255, 255), (158, 168, 184), (24, 28, 36)

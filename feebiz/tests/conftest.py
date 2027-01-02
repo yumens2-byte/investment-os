@@ -30,6 +30,7 @@ def _isolated(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")          # shadow·live 는 Actions 에서만 허용된다
 
 
 @pytest.fixture
@@ -110,6 +111,21 @@ class FakeZernio:
         raise AssertionError(f"예상하지 못한 호출 {method} {path}")
 
 
+class FakeQuotes:
+    """sample() 의 수치를 그대로 재현하는 시세. data 를 바꿔 재확인 결과를 바꾼다."""
+
+    def __init__(self, asof=WEEK - timedelta(days=3)):
+        base, self.asof = date(2025, 12, 31), asof
+        self.data = {"SOXL": {base: 100.0, asof: 92.3}, "SOXX": {base: 100.0, asof: 104.6},
+                     config.FX_SYMBOL: {base: 1439.0, asof: 1335.4}}
+
+    def bars(self, symbol):
+        v = self.data[symbol]
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+
 class CountingTTS(DummyTTS):
     """유료 백엔드 자리에 넣는 계수기."""
     name = "counting"
@@ -130,7 +146,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline.video, "compose",
                         lambda f, c, subs, voice, out: out.write_bytes(b"mp4" + f["topic"].encode()) and out)
     monkeypatch.setattr(pipeline.video, "probe", lambda p: {"duration": 24.0})
-    store, tts = ledger.MemoryStore(), CountingTTS()
+    store, tts, quotes = ledger.MemoryStore(), CountingTTS(), FakeQuotes()
     pages = []
 
     def notion(rows, week):
@@ -138,7 +154,7 @@ def world(monkeypatch, tmp_path):
         return "page-1"
 
     def ctx(mode="shadow", **kw):
-        return pipeline.Context(mode=mode, now=lambda: clock.now, out_root=tmp_path, store=store, tts_backend=tts,
+        return pipeline.Context(mode=mode, now=lambda: clock.now, out_root=tmp_path, store=store, yahoo=quotes, tts_backend=tts,
                                 zernio_factory=lambda a: ZernioV2(a, session=z), notion=notion, **kw)
 
     def seed(status="FACTS_OK", copies=True):
@@ -148,10 +164,10 @@ def world(monkeypatch, tmp_path):
             store.episodes[f["episode_id"]] = {
                 "episode_id": f["episode_id"], "week_start": WEEK.isoformat(), "publish_date": pub.isoformat(),
                 "topic": t, "mode": "shadow", "status": status, "facts_json": f, "media_json": None,
-                "scheduled_for": topics.scheduled_for(pub).isoformat(), "last_error": None}
+                "scheduled_for": topics.scheduled_for(pub).isoformat(), "last_error": None, "rechecked_at": None}
             if copies:
                 store.copies[f["episode_id"]] = {"copy_json": c, "copy_sha256": validate.copy_sha256(c),
                                                  "task_version": config.TASK_VERSION, "repo_sha": "a" * 40}
 
-    return SimpleNamespace(z=z, clock=clock, store=store, tts=tts, pages=pages, ctx=ctx, seed=seed,
+    return SimpleNamespace(z=z, clock=clock, store=store, tts=tts, quotes=quotes, pages=pages, ctx=ctx, seed=seed,
                            status=lambda: [store.episodes[topics.episode_id(WEEK, t)]["status"] for t in config.TOPICS])

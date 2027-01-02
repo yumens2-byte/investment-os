@@ -1,4 +1,4 @@
--- feebiz_001_tables (DN2027_0156, v1.0.0) — 작성만 함. 회장의 "운영반영" 지시 뒤에 1회 적용한다.
+-- feebiz_001_tables (DN2027_0156, v1.1.0) — 작성만 함. 회장의 "운영반영" 지시 뒤에 1회 적용한다.
 -- 접근: GitHub Actions 는 service_role, 예약 작업은 Supabase 연결로 feebiz_copies 에 추가만 한다.
 BEGIN;
 
@@ -17,6 +17,7 @@ CREATE TABLE public.feebiz_episodes (
   approved_at     TIMESTAMPTZ,
   approved_by     TEXT,
   approved_run_id TEXT,
+  rechecked_at    TIMESTAMPTZ,
   last_error      TEXT,
   version         TEXT NOT NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -104,6 +105,8 @@ GRANT SELECT, INSERT, UPDATE ON public.feebiz_episodes, public.feebiz_targets, p
   public.feebiz_metrics TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.feebiz_targets_id_seq, public.feebiz_costs_id_seq,
   public.feebiz_metrics_id_seq TO service_role;
+
+COMMENT ON COLUMN public.feebiz_episodes.rechecked_at IS '최신 종가로 재확인을 마친 시각(guard 또는 발행 승인 직전)';
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

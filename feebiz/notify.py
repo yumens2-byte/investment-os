@@ -15,9 +15,9 @@ from typing import Any
 from engines.viral_daily_report import NOTION_OPS_PAGE_ID
 from gen.nuna_weekly import secret_env
 
-from . import channels, config, topics
+from . import channels, config, topics, validate
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.notify")
 
 API = "https://api.notion.com/v1"
@@ -43,6 +43,7 @@ def preview(items: Sequence[Mapping[str, Any]], week: date) -> list[tuple[str, s
         if values:
             out.append(("li", "수치 " + ", ".join(f"{k} {v}" for k, v in values.items() if k != "BASIS")))
             out.append(("li", f"기준 {values['BASIS']} · 시작일 {f['base_date']} · 출처 {f['source']}"))
+        out += [("li", f"⚠️ 확인 필요: {w}") for w in validate.warnings(f, it["copy"])]
         m = it["media"]
         out += [("li", f"영상 {m['video']['main']}"), ("li", f"Instagram 표지 {m['cover']['main']}"),
                 ("li", f"Threads 카드 {m['card']['main']}")]

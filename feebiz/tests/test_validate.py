@@ -90,7 +90,7 @@ def test_t08_sql_is_single_insert():
     c["channels"]["facebook"]["caption"] = c["channels"]["facebook"]["caption"].replace("성적표입니다.", "성적표'); DELETE;--")
     sql = validate.emit_sql(f, c, "a" * 40)
     m = re.fullmatch(r"INSERT INTO public\.feebiz_copies \(episode_id, copy_json, copy_sha256, task_version, repo_sha\) "
-                     r"VALUES \('feebiz-20270112-fx_flip', (\$fbz\d+\$)(.*)\1::jsonb, '([0-9a-f]{64})', '1\.0\.0', 'a{40}'\);",
+                     r"VALUES \('feebiz-20270112-fx_flip', (\$fbz\d+\$)(.*)\1::jsonb, '([0-9a-f]{64})', '1\.1\.0', 'a{40}'\);",
                      sql, re.S)
     assert m and m[1] not in m[2]
     assert json.loads(m[2]) == c and validate.copy_sha256(json.loads(m[2])) == m[3]
@@ -147,7 +147,7 @@ def test_cli_runs_without_third_party(tmp_path):
            str(tmp_path / "C.json")]
     root = config.PKG_DIR.parent
     r = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
-    assert r.returncode == 0 and r.stdout == "" and "[feebiz:validate] v1.0.0 시작" in r.stderr
+    assert r.returncode == 0 and r.stdout == "" and "[feebiz:validate] v1.1.0 시작" in r.stderr
     (tmp_path / "C.json").write_text("{", encoding="utf-8")
     assert subprocess.run(cmd, cwd=root, capture_output=True).returncode == 2
 

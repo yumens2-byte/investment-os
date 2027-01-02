@@ -20,7 +20,7 @@ from gen.nuna_weekly.collect import YAHOO_CHART_URL, YAHOO_HEADERS
 
 from . import config, topics
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.facts")
 
 YAHOO_PARAMS = {"interval": "1d", "range": "2y"}
@@ -158,9 +158,10 @@ def lev_gap_facts(lev: Bars, base_bars: Bars, asof: date, period: tuple[str, str
                   usdkrw: float) -> dict[str, Any]:
     kind, label, base = period
     s, b = config.LEV_SYMBOL, config.LEV_BASE_SYMBOL
-    return _common("lev_gap", s, label, kind, base, asof, usdkrw) | {
+    out = _common("lev_gap", s, label, kind, base, asof, usdkrw) | {
         "base_symbol": b, "r_lev": round(_ret(_at(lev, base, s), _at(lev, asof, s)), 6),
         "r_base": round(_ret(_at(base_bars, base, b), _at(base_bars, asof, b)), 6)}
+    return out | {"gap_direction": topics.gap_direction(out["r_lev"], out["r_base"])}
 
 
 def compute(topic: str, client: YahooClient, now: datetime, recent: Iterable[str] = ()) -> dict[str, Any]:
@@ -196,15 +197,35 @@ def compute(topic: str, client: YahooClient, now: datetime, recent: Iterable[str
     return best
 
 
+def _check_basis(old: Mapping[str, Any], asof: date, stock: Bars, fx: Bars, now: datetime) -> None:
+    """새 기준일이 저장된 기준일과 같을 때, 정말 새 종가가 없는 것인지 한쪽만 늦은 것인지 구분한다."""
+    before = date.fromisoformat(old["asof"])
+    if asof < before:
+        raise FactsError(f"최신 기준일 {asof} 이 저장된 기준일 {before} 이전")
+    if asof > before:
+        return
+    # 주말 날짜로 찍힌 환율 봉은 새 거래일이 아니다
+    newer = {name: max((d for d in completed(b, now) if d > asof and d.weekday() < 5), default=None)
+             for name, b in (("주가", stock), ("환율", fx))}
+    found = {k: v for k, v in newer.items() if v}
+    if found:
+        raise FactsError(f"한쪽 시세만 갱신됨 {', '.join(f'{k} {v}' for k, v in found.items())} — 기준일 {asof}")
+    log.warning("새 종가 없음(휴장·주말) — 기준일 %s 유지", asof)
+
+
 def recompute(old: Mapping[str, Any], client: YahooClient, now: datetime) -> dict[str, Any]:
     """재확인용 — 같은 종목·같은 시작일로 최신 종가까지 다시 계산한다."""
     fx = client.bars(config.FX_SYMBOL)
     period = (old["period_kind"], old["period_label"], date.fromisoformat(old["base_date"]))
     if old["topic"] == "fx_flip":
         stock = client.bars(old["symbol"])
-        return fx_flip_facts(old["symbol"], stock, fx, pick_asof(stock, fx, now), period)
+        asof = pick_asof(stock, fx, now)
+        _check_basis(old, asof, stock, fx, now)
+        return fx_flip_facts(old["symbol"], stock, fx, asof, period)
     lev, base = client.bars(config.LEV_SYMBOL), client.bars(config.LEV_BASE_SYMBOL)
-    asof = pick_asof({d: v for d, v in lev.items() if d in base}, fx, now)
+    both = {d: v for d, v in lev.items() if d in base}
+    asof = pick_asof(both, fx, now)
+    _check_basis(old, asof, both, fx, now)
     return lev_gap_facts(lev, base, asof, period, _fx_at(fx, asof))
 
 

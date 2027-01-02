@@ -13,7 +13,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+import os
+import time
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,10 +26,16 @@ from gen.nuna_weekly import secret_env
 
 from . import config
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("feebiz.zernio_v2")
 
 CONTENT_TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".png": "image/png"}
+
+
+# 요청이 접수되지 않았음이 분명한 409. 그 밖의 409 는 앞선 요청이 처리 중일 수 있어 UNKNOWN 으로 둔다.
+DEFINITE_409 = frozenset({"duplicate_content", "account_parked", "account_reconnect_required", "reconnect_required",
+                          "account_disconnected", "payment_method_required"})
+_LOCAL_RUN = uuid.uuid4().hex               # Actions 밖에서는 프로세스마다 다른 값
 
 
 class ZernioError(RuntimeError):
@@ -56,14 +65,14 @@ def _error(body: Any) -> str:
 
 
 class ZernioV2:
-    def __init__(self, alias: str, session: Any = None) -> None:
+    def __init__(self, alias: str, session: Any = None, sleep: Callable[[float], None] = time.sleep) -> None:
         log.info("[feebiz:zernio_v2] v%s 시작 · key=%s", VERSION, alias)
         self._key = secret_env.require(config.ZERNIO_KEY_ENV[alias])
         if session is None:
             import requests
 
             session = requests.Session()
-        self.s = session
+        self.s, self.alias, self._sleep = session, alias, sleep
 
     def _call(self, method: str, path: str, *, body: Any = None, params: Mapping[str, str] | None = None,
               idem: str | None = None) -> tuple[int, Any]:
@@ -93,12 +102,17 @@ class ZernioV2:
         return body
 
     # ── 업로드 ──
-    def upload(self, path: Path) -> str:
+    def _media_key(self, episode_id: str, sha: str) -> str:
+        """키·회차·실행마다 다른 멱등키 — 다른 실행의 만료된 업로드 주소를 돌려받지 않게 한다."""
+        run = (os.environ.get("GITHUB_RUN_ID") or _LOCAL_RUN, os.environ.get("GITHUB_RUN_ATTEMPT") or "0")
+        return "feebiz-media-" + hashlib.sha256("|".join((self.alias, episode_id, *run, sha)).encode()).hexdigest()[:40]
+
+    def upload(self, path: Path, episode_id: str) -> str:
         data = path.read_bytes()
         ctype = CONTENT_TYPES[path.suffix.lower()]
         sha = hashlib.sha256(data).hexdigest()
         up = self._ok("POST", "/media/uploads", body={"filename": path.name, "contentType": ctype, "size": len(data)},
-                      idem=f"feebiz-media-{sha[:40]}")
+                      idem=self._media_key(episode_id, sha))
         if not all(up.get(k) for k in ("id", "uploadUrl", "url")):
             raise ZernioError("업로드 응답에 id·uploadUrl·url 이 없음")
         secret_env.register(up["uploadUrl"])
@@ -117,8 +131,20 @@ class ZernioV2:
 
     # ── 예약 ──
     def validate_post(self, body: Mapping[str, Any]) -> list[str]:
-        """오류 목록(빈 목록 = 통과). 게시물을 만들지 않는다."""
-        res = self._ok("POST", "/posts/validations", body=body)
+        """오류 목록(빈 목록 = 통과). 게시물을 만들지 않으므로 일시 오류는 다시 시도한다."""
+        for i in range(config.VALIDATION_RETRIES + 1):
+            if i:
+                self._sleep(2.0 * i)
+            try:
+                status, res = self._call("POST", "/posts/validations", body=body)
+            except ZernioError:
+                if i == config.VALIDATION_RETRIES:
+                    raise
+                continue
+            if status != 429 and status < 500:
+                break
+        if status != 200 or not isinstance(res, dict):
+            raise ZernioError(f"POST posts 사전 검사 HTTP {status} {_error(res)}")
         issues = [i for i in res.get("issues") or [] if isinstance(i, dict) and i.get("severity") == "error"]
         out = [secret_env.redact(f"{i.get('code')}: {i.get('message')}", 200) for i in issues]
         return out if res.get("valid") is True else out or ["사전 검사 valid=false"]
@@ -139,8 +165,7 @@ class ZernioV2:
             return PostResult("SCHEDULED", post_id)
         code = (res.get("error") or {}).get("code") if isinstance(res, dict) else None
         detail = f"HTTP {status} {_error(res)}".strip()
-        # 408·처리 중인 멱등키 충돌은 앞선 요청이 접수됐을 수 있다
-        if 400 <= status < 500 and status != 408 and code != "idempotency_conflict":
+        if 400 <= status < 500 and status != 408 and (status != 409 or code in DEFINITE_409):
             return PostResult("FAILED", post_id, detail)
         return PostResult("UNKNOWN", post_id, detail)
 
