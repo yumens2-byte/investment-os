@@ -389,16 +389,17 @@ def run_publish(ctx: Context, week: date) -> int:
             store.note_episode(eid, why)
             _problem(f"{eid} 최신 시세와 맞지 않아 예약하지 않음 — STAGED 유지: {why}")
             continue
+        # 승인 전에 채널 행을 만든다 — 승인 직후 guard 가 취소해도 보내지 않은 채널까지 막을 수 있다
+        for p, body in posts.items():
+            store.create_target({"episode_id": eid, "platform": p, "status": "PENDING",
+                                 "idempotency_key": channels.idempotency_key(eid, p),
+                                 "topic_tag": body["platforms"][0]["platformOptions"].get("topicTag")})
         if not store.transition(eid, "STAGED", "APPROVED", {
                 "rechecked_at": ctx.now().isoformat() if ep["topic"] in config.NUMBER_TOPICS else None,
                 "approved_at": ctx.now().isoformat(), "approved_by": actor,
                 "approved_run_id": ctx.run_info.get("run_id"), "mode": ctx.mode}):
             log.info("%s 다른 실행이 먼저 승인함", eid)
             continue
-        for p, body in posts.items():
-            store.create_target({"episode_id": eid, "platform": p, "status": "PENDING",
-                                 "idempotency_key": channels.idempotency_key(eid, p),
-                                 "topic_tag": body["platforms"][0]["platformOptions"].get("topicTag")})
         states = [_send(ctx, ep, p, body, when) for p, body in posts.items()]
         final = final_status(states)
         if not store.transition(eid, "APPROVED", final, {"last_error": None} if final == "SCHEDULED" else {
@@ -418,11 +419,14 @@ LIVE_STATES = ("APPROVED", "SCHEDULED", "PARTIAL", "UNKNOWN")     # Zernio 에 �
 # ── guard ─────────────────────────────────────────────────────────
 def _cancel(ctx: Context, ep: Mapping[str, Any], why: str) -> None:
     store, eid, left = ctx.db(), ep["episode_id"], []
+    early = not datetime.fromisoformat(ep["scheduled_for"]) - ctx.now() > timedelta(minutes=config.YT_EARLY_UPLOAD_MIN)
     for t in store.list_targets(eid):
         if t["status"] == "SCHEDULED" and t.get("post_id"):
             try:
                 ctx.client(config.KEY_ALIAS[t["platform"]]).cancel(t["post_id"])
                 store.move_target(eid, t["platform"], "SCHEDULED", "CANCELLED", {"last_error": ledger.safe_error(why)})
+                if t["platform"] == "youtube" and early:
+                    left.append("youtube: 이미 업로드됐을 수 있음 — 채널에서 영상 확인")
             except (ZernioError, ledger.StoreError) as e:
                 left.append(f"{t['platform']}: {e}")
         elif t["status"] == "PENDING":          # 아직 보내지 않은 채널 — 진행 중인 발행이 집어 가지 못하게 막는다

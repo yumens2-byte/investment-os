@@ -108,7 +108,8 @@ VALIDATION_RETRIES = 2                 # 사전 검사만. 예약 요청은 재�
 
 # ── 예약 실행이 dry_run 이어도 수행하는 동작 (README '모드 예외') ──
 GUARD_CANCEL_ENABLED = True            # 예약 취소와 재확인 기록(안전 방향 동작)
-RECHECK_MISS_WINDOW_H = 24             # 이 시간 안에 재확인 없이 나간 회차를 알린다
+RECHECK_MISS_WINDOW_H = 120            # 이 시간 안에 재확인 없이 나간 회차를 알린다(목요일 누락을 다음 화요일에 잡는 폭)
+YT_EARLY_UPLOAD_MIN = 15               # YouTube 는 예약 시각보다 이만큼 먼저 올라가 취소해도 남는다(Zernio delete-post 문서)
 METRICS_RECORD_ENABLED = True          # 이미 발행된 대상이 있을 때만 성과를 읽고 기록
 
 # ── 성과 ──────────────────────────────────────────────────────────

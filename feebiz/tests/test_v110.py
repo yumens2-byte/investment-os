@@ -113,9 +113,10 @@ def test_a3_late_guard_alerts_then_recorded_guard_is_quiet(world, owner, capsys)
     assert world.store.episodes[FX_ID]["rechecked_at"] == world.clock.now.isoformat()
     world.clock.now = TUE + timedelta(hours=4)
     assert guard(world) == 0
-    world.clock.now = TUE + timedelta(hours=25)
+    world.clock.now = TUE + timedelta(hours=config.RECHECK_MISS_WINDOW_H + 1)
     world.store.episodes[FX_ID]["rechecked_at"] = None
-    assert guard(world) == 0                                   # 24시간이 지난 회차는 다시 알리지 않는다
+    world.store.episodes[topics.episode_id(WEEK, "lev_gap")]["rechecked_at"] = world.clock.now.isoformat()
+    assert guard(world) == 0                                   # 창이 지난 회차는 다시 알리지 않는다
 
 
 def test_a3_manual_dry_guard_does_not_record(world, owner):
@@ -537,7 +538,7 @@ def test_lost_approval_race_sends_nothing(world, owner, monkeypatch):
     monkeypatch.setattr(world.store, "transition",
                         lambda e, a, b, f=None: False if b == "APPROVED" else real(e, a, b, f))
     live(world)
-    assert world.z.posts == [] and world.store.targets == {}
+    assert world.z.posts == [] and {t["status"] for t in world.store.targets.values()} == {"PENDING"}
 
 
 def test_lost_channel_claim_sends_nothing(world, owner, monkeypatch):
@@ -607,3 +608,72 @@ def test_t02_no_common_date_has_no_basis(world):
     for stock in ({}, {date(2027, 1, 7): 1.0}):
         with pytest.raises(facts.FactsError, match="함께 있는 날짜"):
             facts.pick_asof(stock, fx, TUE.replace(hour=12))
+
+
+# ── 차분 리뷰(N1~N6) ──
+def test_n1_skipped_guard_is_reported_by_next_guard(world, owner, capsys):
+    """화요일 guard 가 아예 돌지 않아도 목요일 guard 가 알린다."""
+    staged(world)
+    live(world)
+    for d in range(3):
+        world.quotes.roll(WEEK + timedelta(days=d))
+    world.clock.now = (TUE + timedelta(days=2)).replace(hour=12, minute=17)
+    assert guard(world) == 1
+    assert f"{FX_ID} 당일 재확인 없이" in capsys.readouterr().out
+
+
+def test_n2_old_close_is_not_enough(world):
+    """목요일 재확인에서 월요일 종가까지만 있으면 통과시키지 않는다."""
+    world.quotes.roll(WEEK)
+    f, _ = sample("fx_flip")
+    with pytest.raises(facts.FactsError, match="2027-01-13"):
+        facts.recompute(f, world.quotes, TUE.replace(hour=12) + timedelta(days=2))
+
+
+def test_n3_cancel_right_after_approval_sends_nothing(world, owner):
+    """승인 직후 guard 가 취소하면 어떤 채널도 보내지 않는다."""
+    staged(world)
+    real, fired = world.store.transition, []
+
+    def racing(eid, expect, new, fields=None):
+        ok = real(eid, expect, new, fields) if fields is not None else real(eid, expect, new)
+        if new == "APPROVED" and eid == FX_ID and not fired:
+            fired.append(1)
+            pipeline._cancel(world.ctx("live"), world.store.episodes[eid] | {"status": "APPROVED"}, "경합")
+        return ok
+    world.store.transition = racing
+    assert live(world) == 1
+    assert {t["status"] for t in world.store.list_targets(FX_ID)} == {"CANCELLED"}
+    assert len(world.z.posts) == 8
+
+
+def test_n4_late_cancel_flags_youtube(world, owner, capsys):
+    """예약 15분 전부터는 YouTube 영상이 남을 수 있어 사람에게 확인시킨다."""
+    staged(world)
+    live(world)
+    world.quotes.roll(WEEK)
+    world.quotes.data["SOXL"][WEEK] = 140.0
+    world.clock.now = TUE - timedelta(minutes=10)
+    assert guard(world) == 1
+    assert "영상 확인" in capsys.readouterr().out
+    assert world.store.episodes[FX_ID]["status"] == "SCHEDULED"
+
+
+@pytest.mark.parametrize("text", ["원화 강세로 잃었습니다", "원화가 약해져 손실 중입니다"])
+def test_n5_fx_talk_is_warning(text):
+    f, _ = sample("fx_flip")
+    err, warn = validate._meaning(f | {"r_usd": -7.7, "r_krw": 3.0}, "x", text)
+    assert not err
+
+
+def test_n6_long_field_is_rejected_fast():
+    f, c = sample("fx_flip")
+    c["channels"]["threads"]["text"] = "a-" * 20000
+    start = datetime.now()
+    assert any("최대 1000자" in e for e in validate.validate(f, c))
+    assert (datetime.now() - start).total_seconds() < 1
+
+
+@pytest.mark.parametrize("text", ["들어갈 타이밍입니다", "매수는 지금", "사두면 편합니다", "모아가세요", "카톡방 문의", "추+천"])
+def test_n_more_solicitation(text):
+    assert policy.find_forbidden(text)

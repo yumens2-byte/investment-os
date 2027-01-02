@@ -55,9 +55,14 @@ _HEDGE = re.compile(r"않|아니|아닌|못|없|다면|으면|하면|라면|줄\
 _MENTION = {"달러": "r_usd", "원화": "r_krw", "{R_USD}": "r_usd", "{R_KRW}": "r_krw", "{R_LEV}": "r_lev",
             "{R_BASE}": "r_base", "{R_3X}": "r_base"}
 _MENTION_RE = re.compile("(" + "|".join(map(re.escape, _MENTION)) + ")")
+# '원화 강세', '달러 가치'는 환율 이야기이지 그 통화의 수익률이 아니다 — 차단하지 않고 경고로 본다
+_FX_TALK = re.compile(r"(?:원화|달러)(?=\s*(?:강세|약세|가치|환율)|(?:가|는|도)\s*(?:더\s*)?(?:약|강)[해하한])")
 _CLAUSE = re.compile(r"(?<=[는은인]데)\s|(?<=지만)\s|(?<=고)\s|(?<=며)\s")
 _DECAY = re.compile(r"깎|손해|줄(?!\s*(알|서|바꿈))|녹(아|았|는|습)|갉아|까먹")
 _BODIES = (("youtube", "description"), ("instagram", "caption"), ("facebook", "caption"), ("threads", "text"))
+
+
+FIELD_MAX = 1000
 
 
 class CopyError(ValueError):
@@ -138,6 +143,8 @@ def _check_shape(copy: Any, topic: str) -> list[str]:
     for where, text in walk(copy):
         if not isinstance(text, str) or not text.strip():
             err.append(f"{where}: 빈 값이거나 문자열이 아님")
+        elif len(text) > FIELD_MAX:         # 정규식 검사 전에 길이를 먼저 막는다
+            err.append(f"{where}: {len(text)}자 — 한 항목 최대 {FIELD_MAX}자")
         elif _CONTROL.search(text) or text != text.strip():
             err.append(f"{where}: 제어문자 또는 앞뒤 공백")
     return err
@@ -224,7 +231,7 @@ def _meaning(facts: Mapping[str, Any], where: str, text: str) -> tuple[list[str]
     elif any(p.search(t) for p in _MAYBE_SWAPPED):
         warn.append(f"{where}: 통화와 자리표시가 어긋났을 수 있음")
     main = ("r_usd", "r_krw") if topic == "fx_flip" else ("r_lev", "r_base")
-    for piece, name, unsure in _clauses(t):
+    for piece, name, unsure in _clauses(_FX_TALK.sub("환율", t)):
         values = [round(facts[k], 1) for k in ([name] if name in facts else main)]
         for word, sure, wrong in ((_GAIN, _GAIN_SURE, all(v <= 0 for v in values)),
                                   (_LOSS, _LOSS_SURE, all(v >= 0 for v in values))):

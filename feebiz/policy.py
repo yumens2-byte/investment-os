@@ -13,7 +13,7 @@ from gen.nuna_weekly import policy as nuna_policy
 VERSION = "1.1.0"
 
 _ZERO_WIDTH = re.compile(r"[\u00ad\u200b-\u200f\u2060\ufeff]")
-_GAP = r"[\s.,·\-_*~/|]*"
+_GAP = r"[\s.,·\-_*~/|+]*"
 
 
 def _spaced(word: str) -> str:
@@ -48,6 +48,8 @@ PATTERNS: tuple[re.Pattern[str], ...] = tuple(re.compile(_spaced(w), re.IGNORECA
         r"(매수|매도|매매|진입|투자)\s*적기", r"(매수|매도|진입)\s*(타임|찬스|포인트|구간|자리|신호)",
         r"(계속|곧|다시|앞으로|내일|다음\s*주|더)\s*(오릅|오른다|내립|내린다|떨어집|떨어진다|상승합|상승한다|하락합|하락한다)",
         r"(곧|조만간|이제|내일|앞으로|계속)\s*(반등|급등|급락|폭등|폭락)", r"(수익|이익)\s*확정|확정\s*(수익|이익)",
+        r"(매수|매도)(는|은)\s*(지금|오늘|바로)", r"(들어갈|담을|나갈)\s*(때|타이밍|시점|자리)", r"사\s*(두면|모으면)", r"모아\s*가(세요|면|자|야)",
+        r"(카톡|카카오톡|텔레그램|텔레|오픈|단톡)\s*(채팅)?\s*방",
     ))
 _LINKISH = re.compile(r"[#@]|(?<![\w.])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?"
                       r"|[\w-]+\.(?:com|net|org|io|kr|co|me|ly|gg|link|xyz|shop|site)(?![a-z0-9])", re.IGNORECASE | re.ASCII)

@@ -211,16 +211,15 @@ def compute(topic: str, client: YahooClient, now: datetime, recent: Iterable[str
 
 
 def _check_basis(old: Mapping[str, Any], asof: date, now: datetime) -> None:
-    """새 기준일이 저장된 기준일과 같으면, 그사이 미국 거래일이 있었는지로 휴장과 시세 누락을 구분한다."""
+    """최신 기준일 뒤에 미국 거래일이 더 있었는지 본다. 있었으면 시세 누락, 없으면 휴장·주말이다."""
     before = date.fromisoformat(old["asof"])
     if asof < before:
         raise FactsError(f"최신 기준일 {asof} 이 저장된 기준일 {before} 이전")
-    if asof > before:
-        return
     missed = sessions_between(asof, last_closed_day(now))
     if missed:
         raise FactsError(f"거래일 {missed[-1]} 의 주가 또는 환율이 아직 없음 — 기준일 {asof}")
-    log.warning("새 거래일 없음(휴장·주말) — 기준일 %s 유지", asof)
+    if asof == before:
+        log.warning("새 거래일 없음(휴장·주말) — 기준일 %s 유지", asof)
 
 
 def recompute(old: Mapping[str, Any], client: YahooClient, now: datetime) -> dict[str, Any]:
