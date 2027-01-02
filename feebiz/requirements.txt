@@ -1,0 +1,6 @@
+# feebiz 전용 의존성 (DN2027_0156) — 전부 == 고정, gen/nuna_weekly/requirements.txt 와 같은 버전
+# feebiz.validate 는 이 목록 없이 표준 라이브러리만으로 동작한다. Claude API SDK 는 넣지 않는다.
+google-genai==2.31.0
+requests==2.32.3
+Pillow==12.3.0
+pytest==9.1.1

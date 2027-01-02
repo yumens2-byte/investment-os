@@ -1,0 +1,51 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# feebiz_metrics.yml — 게시 확인과 성과 수집 (v1.0.0, DN2027_0156)
+#   cron(UTC) "43 */6 * * *" → job metrics (task=collect)
+#   예약 실행 모드는 dry_run 고정이지만 DB 에 발행 대상이 있으면 성과를 기록한다(feebiz/README.md '모드 예외').
+#   nuna_baseline 은 수동 실행 전용: NUNA 기존 게시물의 성과를 읽기만 한다. 402 면 중단한다.
+# ─────────────────────────────────────────────────────────────────────────────
+name: feebiz-metrics
+
+"on":
+  schedule:
+    - cron: "43 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "실행 모드"
+        type: choice
+        options: [dry_run, shadow]
+        default: dry_run
+      task:
+        description: "collect = feebiz 성과, nuna_baseline = NUNA 비교 기준"
+        type: choice
+        options: [collect, nuna_baseline]
+        default: collect
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feebiz-metrics
+  cancel-in-progress: false
+
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: 의존성 설치 (secret 주입 없음)
+        run: pip install -r feebiz/requirements.txt
+      - name: 성과 수집
+        env:
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
+          IN_TASK: ${{ github.event_name == 'workflow_dispatch' && inputs.task || 'collect' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
+          ZERNIO_API_SUB_KEY: ${{ secrets.ZERNIO_API_SUB_KEY }}
+        run: python -m feebiz metrics --task "$IN_TASK"
