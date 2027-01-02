@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from config.us_market_holidays import is_us_market_holiday
+
 from gen.nuna_weekly.collect import YAHOO_CHART_URL, YAHOO_HEADERS
 
 from . import config, topics
@@ -87,11 +89,22 @@ class YahooClient:
         raise FactsError(f"Yahoo 수집 실패: {symbol} {last}")
 
 
+def last_closed_day(now: datetime) -> date:
+    """장 마감이 지난 가장 최근 뉴욕 날짜(휴장·주말 포함)."""
+    ny = now.astimezone(config.NY)
+    return ny.date() if (ny.hour, ny.minute) >= US_CLOSE_BUFFER else ny.date() - timedelta(days=1)
+
+
 def completed(bars: Bars, now: datetime) -> Bars:
     """장이 끝나지 않은 날의 봉을 뺀다."""
-    ny = now.astimezone(config.NY)
-    last = ny.date() if (ny.hour, ny.minute) >= US_CLOSE_BUFFER else ny.date() - timedelta(days=1)
+    last = last_closed_day(now)
     return {d: v for d, v in bars.items() if d <= last}
+
+
+def sessions_between(after: date, last: date) -> list[date]:
+    """after 다음 날부터 last 까지의 미국 거래일(주말·휴장 제외)."""
+    days = (after + timedelta(days=i) for i in range(1, (last - after).days + 1))
+    return [d for d in days if d.weekday() < 5 and not is_us_market_holiday(d)[0]]
 
 
 def pick_asof(stock: Bars, fx: Bars, now: datetime) -> date:
@@ -197,20 +210,17 @@ def compute(topic: str, client: YahooClient, now: datetime, recent: Iterable[str
     return best
 
 
-def _check_basis(old: Mapping[str, Any], asof: date, stock: Bars, fx: Bars, now: datetime) -> None:
-    """새 기준일이 저장된 기준일과 같을 때, 정말 새 종가가 없는 것인지 한쪽만 늦은 것인지 구분한다."""
+def _check_basis(old: Mapping[str, Any], asof: date, now: datetime) -> None:
+    """새 기준일이 저장된 기준일과 같으면, 그사이 미국 거래일이 있었는지로 휴장과 시세 누락을 구분한다."""
     before = date.fromisoformat(old["asof"])
     if asof < before:
         raise FactsError(f"최신 기준일 {asof} 이 저장된 기준일 {before} 이전")
     if asof > before:
         return
-    # 주말 날짜로 찍힌 환율 봉은 새 거래일이 아니다
-    newer = {name: max((d for d in completed(b, now) if d > asof and d.weekday() < 5), default=None)
-             for name, b in (("주가", stock), ("환율", fx))}
-    found = {k: v for k, v in newer.items() if v}
-    if found:
-        raise FactsError(f"한쪽 시세만 갱신됨 {', '.join(f'{k} {v}' for k, v in found.items())} — 기준일 {asof}")
-    log.warning("새 종가 없음(휴장·주말) — 기준일 %s 유지", asof)
+    missed = sessions_between(asof, last_closed_day(now))
+    if missed:
+        raise FactsError(f"거래일 {missed[-1]} 의 주가 또는 환율이 아직 없음 — 기준일 {asof}")
+    log.warning("새 거래일 없음(휴장·주말) — 기준일 %s 유지", asof)
 
 
 def recompute(old: Mapping[str, Any], client: YahooClient, now: datetime) -> dict[str, Any]:
@@ -220,12 +230,12 @@ def recompute(old: Mapping[str, Any], client: YahooClient, now: datetime) -> dic
     if old["topic"] == "fx_flip":
         stock = client.bars(old["symbol"])
         asof = pick_asof(stock, fx, now)
-        _check_basis(old, asof, stock, fx, now)
+        _check_basis(old, asof, now)
         return fx_flip_facts(old["symbol"], stock, fx, asof, period)
     lev, base = client.bars(config.LEV_SYMBOL), client.bars(config.LEV_BASE_SYMBOL)
     both = {d: v for d, v in lev.items() if d in base}
     asof = pick_asof(both, fx, now)
-    _check_basis(old, asof, both, fx, now)
+    _check_basis(old, asof, now)
     return lev_gap_facts(lev, base, asof, period, _fx_at(fx, asof))
 
 

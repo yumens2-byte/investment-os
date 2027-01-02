@@ -119,6 +119,11 @@ class FakeQuotes:
         self.data = {"SOXL": {base: 100.0, asof: 92.3}, "SOXX": {base: 100.0, asof: 104.6},
                      config.FX_SYMBOL: {base: 1439.0, asof: 1335.4}}
 
+    def roll(self, day):
+        """같은 값으로 새 거래일 종가를 추가한다."""
+        for v in self.data.values():
+            v[day] = v[self.asof]
+
     def bars(self, symbol):
         v = self.data[symbol]
         if isinstance(v, Exception):

@@ -185,6 +185,7 @@ def test_t12_late_approval(world, owner, minutes):
     """T-12 화요일이 지난 뒤 승인하면 화요일은 EXPIRED, 목·토만 예약."""
     staged(world)
     world.clock.now = topics.scheduled_for(WEEK + timedelta(days=1)) - timedelta(minutes=minutes)
+    world.quotes.roll(WEEK)
     assert pipeline.run_publish(world.ctx("live"), WEEK) == 0
     assert world.status() == ["EXPIRED", "SCHEDULED", "SCHEDULED"] and len(world.z.posts) == 8
 
@@ -193,6 +194,7 @@ def test_t12_lead_rechecked_before_each_request(world, owner):
     """T-12 처리 도중 시간이 지나면 남은 채널은 보내지 않는다."""
     staged(world)
     world.clock.now = topics.scheduled_for(WEEK + timedelta(days=1)) - timedelta(minutes=20)
+    world.quotes.roll(WEEK)
     real = world.z.request
 
     def slow(method, url, **kw):

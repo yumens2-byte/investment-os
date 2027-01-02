@@ -8,7 +8,7 @@ import yaml
 
 from feebiz import __main__ as cli
 from feebiz import config, facts, ledger, metrics, notify, pipeline, policy, runmode, topics, tts, validate
-from feebiz.tests.conftest import WEEK, FakeZernio, Response, sample
+from feebiz.tests.conftest import WEEK, FakeQuotes, FakeZernio, Response, sample
 from feebiz.zernio_v2 import PostResult, ZernioV2
 
 TUE = topics.scheduled_for(WEEK + timedelta(days=1))
@@ -104,6 +104,7 @@ def test_a2_dry_run_reports_recheck(world, capsys):
 def test_a3_late_guard_alerts_then_recorded_guard_is_quiet(world, owner, capsys):
     staged(world)
     live(world)
+    world.quotes.roll(WEEK)
     world.clock.now = TUE + timedelta(hours=4)
     assert guard(world) == 1                                   # 일요일 승인 때의 확인은 당일 재확인이 아니다
     assert "재확인 없이" in capsys.readouterr().out
@@ -121,6 +122,7 @@ def test_a3_manual_dry_guard_does_not_record(world, owner):
     staged(world)
     live(world)
     before = world.store.episodes[FX_ID]["rechecked_at"]
+    world.quotes.roll(WEEK)
     world.clock.now = TUE.replace(hour=12, minute=17)
     assert guard(world, scheduled_run=False) == 0
     assert world.store.episodes[FX_ID]["rechecked_at"] == before
@@ -128,6 +130,7 @@ def test_a3_manual_dry_guard_does_not_record(world, owner):
 
 def test_a3_same_day_approval_counts_as_recheck(world, owner):
     staged(world)
+    world.quotes.roll(WEEK)
     world.clock.now = TUE.replace(hour=15)
     assert live(world) == 0
     world.clock.now = TUE + timedelta(hours=1)
@@ -139,20 +142,39 @@ def test_a3_sql_has_column():
 
 
 # ── A4 ──
-@pytest.mark.parametrize("symbol", ["SOXL", config.FX_SYMBOL])
-def test_a4_one_sided_new_bar_is_error(world, symbol):
+def _old(asof):
+    f, _ = sample("fx_flip", asof=asof)
+    return f
+
+
+@pytest.mark.parametrize("symbol", ["SOXL", config.FX_SYMBOL, None])
+def test_a4_missing_session_is_error(world, symbol):
+    """월요일이 거래일인데 주가·환율 중 하나라도 없으면 재확인 실패."""
+    if symbol:
+        world.quotes.data[symbol][date(2027, 1, 11)] = world.quotes.data[symbol][world.quotes.asof]
     f, _ = sample("fx_flip")
-    world.quotes.data[symbol][date(2027, 1, 11)] = world.quotes.data[symbol][world.quotes.asof]
-    with pytest.raises(facts.FactsError, match="한쪽"):
+    with pytest.raises(facts.FactsError, match="2027-01-11"):
         facts.recompute(f, world.quotes, TUE.replace(hour=12))
 
 
-def test_a4_no_new_bar_is_warning_only(world, caplog):
+def test_a4_weekend_keeps_basis(world, caplog):
+    """일요일 승인 — 새 거래일이 없으므로 정상. 토요일 날짜의 환율 봉은 무시."""
     for t in ("fx_flip", "lev_gap"):
         f, _ = sample(t)
-        world.quotes.data[config.FX_SYMBOL][date(2027, 1, 9)] = 1300.0      # 토요일 환율 봉은 새 거래일이 아니다
-        assert facts.recompute(f, world.quotes, TUE.replace(hour=12))["asof"] == f["asof"]
-    assert "새 종가 없음" in caplog.text
+        world.quotes.data[config.FX_SYMBOL][date(2027, 1, 9)] = 1300.0
+        assert facts.recompute(f, world.quotes, TUE - timedelta(days=2))["asof"] == f["asof"]
+    assert "새 거래일 없음" in caplog.text
+
+
+@pytest.mark.parametrize("asof,holiday,now", [
+    ("2026-12-31", "2027-01-01", "2027-01-03T21:30:00+09:00"),     # 금요일 휴장 주의 일요일 승인
+    ("2027-01-15", "2027-01-18", "2027-01-19T12:17:00+09:00"),     # 월요일 휴장 다음 날 재확인
+])
+def test_a4_us_holiday_with_new_fx_bar_is_normal(asof, holiday, now):
+    """미국만 휴장해 환율 봉만 새로 생긴 날은 오류가 아니다."""
+    q = FakeQuotes(asof=date.fromisoformat(asof))
+    q.data[config.FX_SYMBOL][date.fromisoformat(holiday)] = 1300.0
+    assert facts.recompute(_old(asof), q, datetime.fromisoformat(now))["asof"] == asof
 
 
 def test_a4_basis_must_not_go_back(world):
@@ -545,6 +567,7 @@ def test_result_write_failure_is_unknown(world, owner, monkeypatch):
 def test_fx_outlier_stops(world, rate):
     f, _ = sample("fx_flip")
     world.quotes.data[config.FX_SYMBOL][world.quotes.asof] = rate
+    world.quotes.roll(WEEK)
     with pytest.raises(facts.FactsError, match="이상값"):
         facts.recompute(f, world.quotes, TUE.replace(hour=12))
 
