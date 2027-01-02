@@ -34,7 +34,7 @@
 | `live` | 있음 | 있음 | publish 단계에서만 |
 
 - 정확히 `shadow`·`live`만 인정하며 그 외 값은 모두 `dry_run`입니다. publish가 아닌 단계는 `live`를 거부합니다.
-- facts·weekly·metrics의 예약 실행은 `dry_run` 고정입니다. `shadow`로 바꿀 때는 워크플로의 `RUN_MODE` 마지막 값을 PR로 바꿉니다.
+- facts·weekly의 예약 실행은 `shadow`, metrics의 예약 실행은 `dry_run`으로 고정합니다(DN2027_0156). 바꿀 때는 워크플로의 `RUN_MODE` 마지막 값을 PR로 바꿉니다.
 - `shadow`로 만든 `STAGED` 회차를 publish `live`가 예약하는 것이 정상 경로입니다.
 - `dry_run` weekly는 DB를 보지 않고 샘플 원고와 샘플 시세로 영상 3편과 문구 12종을 만듭니다. 화면에 "샘플 수치"가 표시되며 Actions 산출물에 3일 보관합니다. 공개 레포의 산출물은 누구나 받을 수 있어 `shadow` 산출물은 올리지 않습니다.
 - `dry_run` publish는 계정 상태 조회, 최신 시세 재확인, 게시물 사전 검사만 합니다.

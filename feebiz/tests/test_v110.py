@@ -432,7 +432,7 @@ def test_a13_weekly_artifact_only_in_dry_run():
     job = yaml.safe_load((config.PKG_DIR.parent / ".github/workflows/feebiz_weekly.yml").read_text(encoding="utf-8"))["jobs"]["weekly"]
     up = next(s for s in job["steps"] if "upload-artifact" in s.get("uses", ""))
     assert "env.RUN_MODE == 'dry_run'" in up["if"]
-    assert job["env"]["RUN_MODE"] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}"
+    assert job["env"]["RUN_MODE"] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'shadow' }}"
     assert all("RUN_MODE" not in s.get("env", {}) for s in job["steps"])
 
 

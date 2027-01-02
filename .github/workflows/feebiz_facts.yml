@@ -2,8 +2,8 @@
 # feebiz_facts.yml — 수익률 계산과 발행 당일 재확인 (v1.1.0, DN2027_0156)
 #   cron(UTC) "17 21 * * 6" = 일 06:17 KST → job facts
 #   cron(UTC) "17 3 * * 2,4" = 화·목 12:17 KST → job guard
-#   예약 실행 모드는 dry_run 고정. shadow 로 바꾸려면 아래 RUN_MODE 의 마지막 값을 PR 로 바꾼다.
-#   예외: guard 의 예약 취소와 재확인 기록은 dry_run 고정이어도 예약 실행에서 수행한다(feebiz/README.md '모드 예외').
+#   예약 실행 모드는 shadow 고정(DB 기록, 발행 없음). 되돌리려면 아래 RUN_MODE 의 마지막 값을 PR 로 바꾼다.
+#   예외: guard 의 예약 취소와 재확인 기록은 모드와 관계없이 예약 실행에서 수행한다(feebiz/README.md '모드 예외').
 # ─────────────────────────────────────────────────────────────────────────────
 name: feebiz-facts
 
@@ -51,7 +51,7 @@ jobs:
         run: pip install -r feebiz/requirements.txt
       - name: 수익률 계산
         env:
-          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'shadow' }}
           IN_WEEK_START: ${{ github.event_name == 'workflow_dispatch' && inputs.week_start || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -80,7 +80,7 @@ jobs:
         run: pip install -r feebiz/requirements.txt
       - name: 오늘 예약 재확인
         env:
-          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'shadow' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}

@@ -31,7 +31,9 @@ def test_modes_and_triggers():
     assert set(on["publish"]) == {"workflow_dispatch"}
     for n in ("facts", "weekly", "metrics"):
         assert on[n]["workflow_dispatch"]["inputs"]["mode"]["options"] == ["dry_run", "shadow"]
-        assert "inputs.mode || 'dry_run' }}" in WF[n]
+        fixed = "dry_run" if n == "metrics" else "shadow"      # 예약 실행 고정 모드. live 는 어디에도 없다
+        assert set(re.findall(r"inputs\.mode \|\| '(\w+)' }}", WF[n])) == {fixed}
+        assert on[n]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry_run"
     assert on["publish"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry_run"
     assert [s["cron"] for s in on["facts"]["schedule"]] == ["17 21 * * 6", "17 3 * * 2,4"]
     assert "github.actor == github.repository_owner && github.triggering_actor == github.repository_owner" in WF["publish"]
