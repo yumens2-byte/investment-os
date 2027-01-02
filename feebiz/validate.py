@@ -241,6 +241,11 @@ def _meaning(facts: Mapping[str, Any], where: str, text: str) -> tuple[list[str]
             (err if certain else warn).append(
                 f"{where}: 손익 방향이 계산값({', '.join(f'{v:+.1f}%' for v in values)})과 "
                 f"{'다름' if certain else '다를 수 있음'} — '{piece.strip()}'")
+    if topic == "fx_flip":                  # 환율 설명 뒤의 손익 단정은 원화 수익률과 어긋나면 사람이 보게 한다
+        for m in _FX_TALK.finditer(t):
+            rest = re.split(r"[,.!?\n]", t[m.end():], maxsplit=1)[0]
+            if (re.search(_GAIN, rest) and facts["r_krw"] <= 0) or (re.search(_LOSS, rest) and facts["r_krw"] >= 0):
+                warn.append(f"{where}: 환율 설명의 손익 방향이 원화 수익률 {facts['r_krw']:+.1f}%와 다를 수 있음")
     if topic == "lev_gap" and facts.get("gap_direction") == "above":
         hit = _DECAY.search(t)
         if hit:

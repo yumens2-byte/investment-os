@@ -663,7 +663,22 @@ def test_n4_late_cancel_flags_youtube(world, owner, capsys):
 def test_n5_fx_talk_is_warning(text):
     f, _ = sample("fx_flip")
     err, warn = validate._meaning(f | {"r_usd": -7.7, "r_krw": 3.0}, "x", text)
-    assert not err
+    assert not err and warn
+
+
+@pytest.mark.parametrize("text", ["원화 가치로는 수익을 냈습니다", "원화 강세로 벌었습니다"])
+def test_n5_fx_talk_gain_is_warned(text):
+    f, _ = sample("fx_flip")
+    assert validate._meaning(f | {"r_usd": 4.7, "r_krw": -2.8}, "x", text)[1]
+
+
+def test_n1_thursday_miss_is_reported_next_tuesday(world, owner, capsys):
+    staged(world)
+    live(world)
+    world.store.episodes[FX_ID]["rechecked_at"] = TUE.isoformat()
+    world.clock.now = (TUE + timedelta(days=7)).replace(hour=12, minute=17)
+    assert guard(world) == 1
+    assert "lev_gap 당일 재확인 없이" in capsys.readouterr().out
 
 
 def test_n6_long_field_is_rejected_fast():
@@ -679,12 +694,13 @@ def test_n_more_solicitation(text):
     assert policy.find_forbidden(text)
 
 
-@pytest.mark.parametrize("text", ["횡보장에서 손해를 봅니다", "횡보장입니다", "밥 살 때가 됐는데 지갑이 얇습니다"])
+@pytest.mark.parametrize("text", ["횡보장에서 손해를 봅니다", "횡보장입니다", "밥 살 때가 됐는데 지갑이 얇습니다",
+                                  "정보 장기 보관", "집에 들어갈 때", "회사 두면"])
 def test_r4_normal_words_pass(text):
     assert policy.find_forbidden(text) == []
 
 
-@pytest.mark.parametrize("text", ["수익 보장", "원금을 보장합니다", "보 장", "보장된 수익", "지금이 살 때입니다"])
+@pytest.mark.parametrize("text", ["수익 보장", "수익 보 장합니다", "원금 보.장해 드립니다", "원금을 보장합니다", "보 장", "보장된 수익", "지금이 살 때입니다"])
 def test_r4_guarantee_still_blocked(text):
     assert policy.find_forbidden(text)
 
@@ -697,3 +713,7 @@ def test_r4_word_numbers(text):
 def test_r4_shrunk_base_is_valid_explanation():
     assert not validate._DECAY.search("떨어질수록 줄어든 금액에 3배")
     assert validate._DECAY.search("횡보하면 수익이 줄어듭니다")
+
+
+def test_r4_half_gone_needs_word_start():
+    assert policy.find_word_numbers("기반이 사라졌다") == policy.find_word_numbers("일반이 없어요") == []
