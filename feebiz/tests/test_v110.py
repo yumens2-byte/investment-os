@@ -677,3 +677,23 @@ def test_n6_long_field_is_rejected_fast():
 @pytest.mark.parametrize("text", ["들어갈 타이밍입니다", "매수는 지금", "사두면 편합니다", "모아가세요", "카톡방 문의", "추+천"])
 def test_n_more_solicitation(text):
     assert policy.find_forbidden(text)
+
+
+@pytest.mark.parametrize("text", ["횡보장에서 손해를 봅니다", "횡보장입니다", "밥 살 때가 됐는데 지갑이 얇습니다"])
+def test_r4_normal_words_pass(text):
+    assert policy.find_forbidden(text) == []
+
+
+@pytest.mark.parametrize("text", ["수익 보장", "원금을 보장합니다", "보 장", "보장된 수익", "지금이 살 때입니다"])
+def test_r4_guarantee_still_blocked(text):
+    assert policy.find_forbidden(text)
+
+
+@pytest.mark.parametrize("text", ["손실이 갑절", "곱절로 불었다", "반이 날아갔다", "칠쩜칠"])
+def test_r4_word_numbers(text):
+    assert policy.find_word_numbers(text)
+
+
+def test_r4_shrunk_base_is_valid_explanation():
+    assert not validate._DECAY.search("떨어질수록 줄어든 금액에 3배")
+    assert validate._DECAY.search("횡보하면 수익이 줄어듭니다")

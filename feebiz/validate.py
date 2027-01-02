@@ -58,7 +58,7 @@ _MENTION_RE = re.compile("(" + "|".join(map(re.escape, _MENTION)) + ")")
 # '원화 강세', '달러 가치'는 환율 이야기이지 그 통화의 수익률이 아니다 — 차단하지 않고 경고로 본다
 _FX_TALK = re.compile(r"(?:원화|달러)(?=\s*(?:강세|약세|가치|환율)|(?:가|는|도)\s*(?:더\s*)?(?:약|강)[해하한])")
 _CLAUSE = re.compile(r"(?<=[는은인]데)\s|(?<=지만)\s|(?<=고)\s|(?<=며)\s")
-_DECAY = re.compile(r"깎|손해|줄(?!\s*(알|서|바꿈))|녹(아|았|는|습)|갉아|까먹")
+_DECAY = re.compile(r"깎|손해|줄(?!\s*(알|서|바꿈)|어든\s*(금액|원금|기준|돈))|녹(아|았|는|습)|갉아|까먹")
 _BODIES = (("youtube", "description"), ("instagram", "caption"), ("facebook", "caption"), ("threads", "text"))
 
 
