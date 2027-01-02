@@ -1,0 +1,53 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# feebiz_publish.yml — 승인된 주차를 Zernio 에 예약 (v1.0.0, DN2027_0156)
+#   수동 실행 전용. 회장이 mode=live 로 실행하는 것이 발행 승인이다. 예약 실행(schedule)을 추가하지 않는다.
+#   레포 소유자가 아닌 계정의 실행과 재실행은 거부한다(코드에서도 다시 검사).
+#   Claude 는 회장의 명시 지시 없이 이 워크플로를 실행하지 않는다.
+# ─────────────────────────────────────────────────────────────────────────────
+name: feebiz-publish
+
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "실행 모드"
+        type: choice
+        options: [dry_run, live]
+        default: dry_run
+      week_start:
+        description: "발행 주의 월요일 (YYYY-MM-DD)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feebiz-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: 의존성 설치 (secret 주입 없음)
+        run: pip install -r feebiz/requirements.txt
+      - name: 예약
+        env:
+          RUN_MODE: ${{ inputs.mode || 'dry_run' }}
+          IN_WEEK_START: ${{ inputs.week_start }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
+          ZERNIO_API_SUB_KEY: ${{ secrets.ZERNIO_API_SUB_KEY }}
+          NUNA_INSTAGRAM_ACCOUNT_ID: ${{ secrets.NUNA_INSTAGRAM_ACCOUNT_ID }}
+          NUNA_THREADS_ACCOUNT_ID: ${{ secrets.NUNA_THREADS_ACCOUNT_ID }}
+          NUNA_YOUTUBE_ACCOUNT_ID: ${{ secrets.NUNA_YOUTUBE_ACCOUNT_ID }}
+          NUNA_FACEBOOK_ACCOUNT_ID: ${{ secrets.NUNA_FACEBOOK_ACCOUNT_ID }}
+        run: python -m feebiz publish --week-start "$IN_WEEK_START"

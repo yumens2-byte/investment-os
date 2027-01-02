@@ -1,0 +1,92 @@
+{
+  "fx_flip": {
+    "schema": 1,
+    "episode_id": "",
+    "topic": "fx_flip",
+    "scenes": [
+      {"id": "hook", "screen": "달러 손실이 전부가 아니었다", "narration": "손실이 더 있었습니다"},
+      {"id": "turn", "screen": "{SYMBOL} 달러 {R_USD}, 원화 {R_KRW}", "narration": "{SYMBOL}, 달러로 {R_USD}, 원화로 {R_KRW}입니다"},
+      {"id": "reason", "screen": "그사이 환율이 {FX_CHG} 움직였다", "narration": "같은 기간 환율이 움직이면서 원화로 바꾼 금액이 달라졌습니다. 주가만 보면 놓칩니다"},
+      {"id": "result", "screen": "내 계좌의 답은 원화 {R_KRW}", "narration": "통장에 찍히는 건 결국 원화입니다"},
+      {"id": "ask", "screen": "원화로 계산해 보셨나요?", "narration": "원화로 계산해 보셨나요?"}
+    ],
+    "channels": {
+      "youtube": {
+        "title": "{SYMBOL} 달러론 {R_USD}, 원화론 {R_KRW}",
+        "description": "달러 수익률만 보면 놓치는 숫자가 있습니다.\n{SYMBOL} 달러 {R_USD}, 원화 {R_KRW}. 환율은 {FX_START}에서 {FX_END}이 됐습니다.\n다음 편에서는 3배 레버리지의 진짜 숫자를 봅니다.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "instagram": {
+        "caption": "달러 수익률만 보셨다면 잠깐\n{SYMBOL}은 달러로 {R_USD}, 원화로는 {R_KRW}였습니다.\n환율 {FX_START} → {FX_END}\n환전 전에 저장해 두세요.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다",
+        "cover": "원화로는 {R_KRW}"
+      },
+      "facebook": {
+        "title": "달러 수익률과 원화 수익률은 다릅니다",
+        "caption": "{SYMBOL} 달러로 {R_USD}, 원화로 {R_KRW}.\n환율까지 더해야 내 진짜 성적표입니다.\n같이 물린 친구에게 공유해 주세요.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "threads": {
+        "text": "{SYMBOL}을 연초부터 들고 있었다면 달러로는 {R_USD}, 원화로는 {R_KRW}입니다.\n환율까지 더하니 성적표가 달라졌습니다.\n원화로 다시 계산해 보고 놀란 종목, 있으셨나요?\n({BASIS}, 투자 참고용 정보이며 투자 권유가 아닙니다)",
+        "card": "달러 {R_USD}, 원화로는 {R_KRW}"
+      }
+    }
+  },
+  "lev_gap": {
+    "schema": 1,
+    "episode_id": "",
+    "topic": "lev_gap",
+    "scenes": [
+      {"id": "hook", "screen": "3배라더니 3배가 아니었다", "narration": "3배가 아니었습니다"},
+      {"id": "turn", "screen": "단순 3배면 {R_3X}, 실제는 {R_LEV}", "narration": "단순 계산은 {R_3X}, 실제는 {R_LEV}였습니다"},
+      {"id": "reason", "screen": "매일 3배를 맞추면 횡보에서 깎인다", "narration": "매일 3배를 다시 맞추기 때문에 주가가 오르내릴수록 기간 차이가 조금씩 쌓입니다"},
+      {"id": "result", "screen": "벌어진 차이 {GAP}", "narration": "오래 들고 갈수록 더 벌어질 수 있습니다"},
+      {"id": "ask", "screen": "이 차이, 알고 계셨나요?", "narration": "이 차이, 알고 계셨나요?"}
+    ],
+    "channels": {
+      "youtube": {
+        "title": "{SYMBOL} 3배면 {R_3X}? 실제는 {R_LEV}",
+        "description": "{BASE_SYMBOL}가 {R_BASE}일 때 {SYMBOL}은 {R_LEV}였습니다. 단순 3배는 {R_3X}입니다.\n매일 3배를 맞추는 구조라 기간 수익률은 3배와 다릅니다.\n다음 편은 물린 개미의 대화창입니다.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "instagram": {
+        "caption": "3배 상품은 왜 3배가 아닐까\n{BASE_SYMBOL} {R_BASE}, 단순 3배 {R_3X}, 실제 {SYMBOL} {R_LEV}.\n매일 3배를 맞추는 구조 때문입니다.\n다시 볼 수 있게 저장해 두세요.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다",
+        "cover": "3배가 아니라 {R_LEV}"
+      },
+      "facebook": {
+        "title": "3배 레버리지가 3배가 아닌 이유",
+        "caption": "단순 3배면 {R_3X}, 실제 {SYMBOL}은 {R_LEV}.\n하루 수익률의 3배이지 기간 수익률의 3배가 아닙니다.\n같이 물린 친구에게 공유해 주세요.\n{BASIS}\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "threads": {
+        "text": "{BASE_SYMBOL}가 {R_BASE} 움직이는 동안 {SYMBOL}은 {R_LEV}였습니다.\n단순히 3배를 곱하면 {R_3X}인데 말이죠.\n레버리지 상품을 오래 들고 계셨던 분, 차이를 느낀 적 있으신가요?\n({BASIS}, 투자 참고용 정보이며 투자 권유가 아닙니다)",
+        "card": "단순 3배 {R_3X}, 실제 {R_LEV}"
+      }
+    }
+  },
+  "ant_talk": {
+    "schema": 1,
+    "episode_id": "",
+    "topic": "ant_talk",
+    "scenes": [
+      {"id": "hook", "lines": [{"speaker": "엄마", "text": "주식은 잘 되고?"}], "narration": "주식은 잘 되고?"},
+      {"id": "turn", "lines": [{"speaker": "나", "text": "응, 장기투자 중이야"}], "narration": "응, 나 요즘 장기투자 중이야. 원래 주식은 길게 보는 거야."},
+      {"id": "reason", "lines": [{"speaker": "엄마", "text": "언제부터?"}, {"speaker": "엄마", "text": "지난번엔 단타라며"}], "narration": "언제부터? 지난번엔 단타라며. 금방 판다고 했잖아. 그래서 언제부터 마음이 바뀐 건데?"},
+      {"id": "result", "lines": [{"speaker": "나", "text": "물린 날부터"}], "narration": "그게 말이지, 사실은 물린 날부터."},
+      {"id": "ask", "screen": "여러분은 며칠째인가요?", "narration": "여러분은 지금 며칠째인가요?"}
+    ],
+    "channels": {
+      "youtube": {
+        "title": "엄마: 주식은 잘 되고? 나: 장기투자 중",
+        "description": "단타로 들어갔다가 장기투자자가 된 분들을 위한 대화창입니다.\n다음 편에서는 환율에 숨은 수익률을 봅니다.\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "instagram": {
+        "caption": "장기투자의 시작은 물린 날\n계획에 없던 장기투자, 다들 한 번쯤 있으시죠.\n다시 볼 수 있게 저장해 두세요.\n투자 참고용 정보이며 투자 권유가 아닙니다",
+        "cover": "장기투자는 물린 날부터"
+      },
+      "facebook": {
+        "title": "장기투자를 시작하게 된 이유",
+        "caption": "단타였는데 어느새 장기투자.\n같이 물린 친구에게 공유해 주세요.\n투자 참고용 정보이며 투자 권유가 아닙니다"
+      },
+      "threads": {
+        "text": "엄마가 주식은 잘 되냐고 물어서 장기투자 중이라고 했습니다.\n언제부터냐고 다시 물으시길래 물린 날부터라고는 차마 말하지 못했습니다.\n계획에 없던 장기투자, 여러분은 며칠째 하고 계신가요?\n(투자 참고용 정보이며 투자 권유가 아닙니다)",
+        "card": "장기투자는 물린 날부터"
+      }
+    }
+  }
+}
